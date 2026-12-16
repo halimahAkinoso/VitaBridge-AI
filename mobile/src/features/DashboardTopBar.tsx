@@ -12,7 +12,12 @@ import { AppText, BrandMark, palette, radius, spacing, TOUCH_TARGET } from '../u
  */
 export function DashboardTopBar({ subtitle }: { subtitle?: string }) {
   const { user } = useAuth();
-  const firstName = user?.name?.split(' ')[0];
+  // "Dr Amal Khan" -> "Dr Khan"; "Mariam Example" -> "Mariam".
+  const parts = (user?.name ?? '').trim().split(/\s+/).filter(Boolean);
+  const isTitle = /^(dr|prof|mr|mrs|ms|miss)\.?$/i.test(parts[0] ?? '');
+  const firstName = isTitle && parts.length > 1
+    ? `${parts[0]} ${parts[parts.length - 1]}`
+    : parts[0];
 
   return (
     <View style={styles.bar}>

@@ -14,9 +14,25 @@
   and risk. The Plan endpoint returns one action, prioritizing the clinician's
   recommendation. Nura's result explanation reads those same account-scoped
   tools so its response matches the Results and Plan screens.
-- Nura currently uses bounded local response templates. Health context is not
-  sent to an external AI provider. Check-ins and trend summaries are
+- Nura answers questions about the user's own records with bounded local
+  templates built from saved data. General health questions with no personal
+  markers use a curated offline education library, or, only when
+  `NURA_LLM_ENABLED=true`, a server-side language model that receives the
+  scrubbed question alone (no names, records or account data); replies that
+  read like a diagnosis are discarded. Emergency phrases always return an
+  urgent-help message. Each reply has a `reply_id` and `source`, and users
+  can rate replies (no text stored). Check-ins and trend summaries are
   self-reported and are not clinical scores or diagnoses.
+- Clinician actions (reviews, referrals, status changes, record views,
+  account creation) are written to `clinical_audit_logs` in the same
+  transaction, with whitelisted details and no note text.
+- Notification events go to an outbox (`notification_events`) with a
+  deterministic key for de-duplication, opt-in consent checks, HMAC-signed
+  PHI-free payloads and at most three delivery attempts. Delivery to n8n is
+  off unless explicitly enabled. See `N8N_INTEGRATION.md`.
+- The mobile app has a route guard by role, 401 handling, a shared design
+  system (`mobile/src/ui`), on-device save-and-resume drafts in secure
+  storage, and in-app text size and contrast settings.
 - Clinicians record adult review decisions and risk labels; only a
   clinician-entered `REFER` decision creates a referral record.
 - A family passport aggregates only profiles already linked to the account.
@@ -27,10 +43,13 @@
 - Laboratory, genomic, wearable, and external clinical-record systems.
 - Appointment availability, booking, push delivery, or automated follow-up
   scheduling.
-- Cross-account household linking and a production clinical audit/consent
-  service.
-- Background scheduling for proactive checks; the current endpoint is
-  request-driven and does not send notifications by itself.
+- Cross-account household linking, facility-level access rules, and a
+  production consent service (the audit log exists; consent is opt-in flags).
+- Password recovery (needs an approved email provider).
+- Database migrations (tables are created with `create_all`; new tables only).
+- Background scheduling for proactive checks and follow-up reminders; the
+  outbox is dispatched after each request, not on a timer.
+- Live n8n delivery has not been tested against a real n8n instance.
 
 These are explicit integration and governance prerequisites, not simulated
 capabilities. Configure production secrets, database, CORS allow-list,

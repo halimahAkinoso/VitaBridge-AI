@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Platform, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { Stack, router, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -44,14 +44,22 @@ function RouteGuard({ children }: { children: React.ReactNode }) {
     }
   }, [decision.action, decision.action === 'redirect' ? decision.to : null]);
 
-  if (decision.action !== 'allow') {
-    return (
-      <View style={{ flex: 1, backgroundColor: palette.background }}>
-        <LoadingState label="Checking your session…" />
-      </View>
-    );
-  }
-  return <>{children}</>;
+  // The navigator must stay mounted: Expo Router ignores navigation before
+  // the root navigator exists, so the redirect above would never happen.
+  // Protected content is covered (not rendered visibly) until allowed.
+  return (
+    <View style={{ flex: 1 }}>
+      {children}
+      {decision.action !== 'allow' ? (
+        <View
+          style={[StyleSheet.absoluteFill, { backgroundColor: palette.background }]}
+          accessibilityViewIsModal
+        >
+          <LoadingState label="Checking your session…" />
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 export default function RootLayout() {

@@ -1,0 +1,91 @@
+# VitaBridge AI
+
+**Protecting Brain Health Earlier.** Early Awareness. Informed Action. Better Brain Health.
+
+VitaBridge AI is a preventive health app by team VitaGuardians. It supports:
+
+- **Child development:** parents and caregivers of children aged 1 month to 6 years record developmental observations.
+- **Adult brain health:** adults aged 50 to 75 record a health and lifestyle baseline and hearing and vision self-reports.
+- **Professional review:** authorised healthcare professionals review submissions and record follow-up and referrals.
+- **Nura AI:** a health-education assistant that explains saved records and answers general questions. It does not diagnose.
+
+> **Prototype status.** Use synthetic data only. VitaBridge is not clinically
+> validated and makes no regulatory compliance claims. Screening content has
+> not been clinically approved; licensed instruments (e.g. PEDS, MoCA) are
+> deliberately not included. Every clinical decision rests with a qualified
+> healthcare professional.
+
+| Welcome | Hearing & vision | Nura | Review queue |
+|---|---|---|---|
+| ![](docs/screenshots/01-welcome.png) | ![](docs/screenshots/06-hearing-vision.png) | ![](docs/screenshots/09-nura-answer.png) | ![](docs/screenshots/14-review-queue.png) |
+
+All 16 screenshots are in [docs/screenshots](docs/screenshots). They were captured from the production web build with synthetic accounts.
+
+## Repository
+
+```
+backend/   FastAPI API, SQLAlchemy models, services, pytest suite
+mobile/    Expo (React Native + web) app, Expo Router screens
+  src/ui/       design system: tokens and reusable components
+  src/lib/      pure logic: validation, errors, drafts, formatting
+  src/auth/     session, token storage, route guard
+docs/      architecture, audit, environment, n8n, deployment, screenshots
+```
+
+## Run locally
+
+**Backend** (Python 3.11+):
+
+```bash
+cd backend
+python -m venv venv && venv/Scripts/activate      # macOS/Linux: source venv/bin/activate
+pip install -r requirements-deploy.txt pytest
+cp .env.example .env                               # optional in development
+uvicorn app.main:app --reload --port 8000          # API docs at http://localhost:8000/docs
+python -m scripts.create_first_admin               # create an administrator
+```
+
+`requirements.txt` additionally lists the heavy optional research models
+(torch, transformers, whisper). The app does not need them.
+
+**Mobile:**
+
+```bash
+cd mobile
+npm install
+npx expo start            # press w for web, or scan the QR code with Expo Go
+```
+
+Set `EXPO_PUBLIC_API_URL` in `mobile/.env` to your machine's LAN address when using a phone.
+
+Healthcare professional accounts can only be created by an administrator (Admin → Create a healthcare professional account).
+
+## Tests
+
+```bash
+cd backend && python -m pytest -q        # 54 tests, including 5 end-to-end API journeys
+cd mobile  && npm test                   # TypeScript check + 18 logic unit tests
+```
+
+## Key behaviours
+
+- **Roles:** `parent`, `adult`, `doctor`, `admin`. The backend enforces every permission. The app's route guard keeps each role in its own area.
+- **Sessions:** 1 hour. An expired session returns the user to sign-in with an explanation. Repeated failed sign-ins are throttled.
+- **Save and resume:** unfinished child observations and hearing & vision answers stay on the device in secure storage until submitted. They are cleared on sign-out.
+- **Audit trail:** reviews, referrals, status changes, record views and account creation are logged with who and when. Note text is never copied into the log.
+- **Nura:** questions about the user's own records use grounded templates built from saved data. General questions use a curated offline library. A language model can be switched on for general education only (`NURA_LLM_ENABLED`, off by default). It never receives names or records, and replies that read like a diagnosis are discarded. Before enabling it, complete the provider, region and data-residency review in [CLINICAL_AI_INTEGRATION.md](docs/CLINICAL_AI_INTEGRATION.md). The current client calls the public OpenAI API only; an approved regional endpoint would need a small code change. Emergency phrases always trigger an urgent-help message.
+- **Notifications:** opt-in, de-duplicated, signed and free of health data. Delivery is off by default ([n8n guide](docs/N8N_INTEGRATION.md)).
+- **Accessibility:** in-app text size (up to 130%) on top of OS scaling, a higher-contrast option, 52-pt touch targets, screen-reader labels, and statuses shown with icon and text as well as colour.
+
+## Documentation
+
+- [Environment variables](docs/ENVIRONMENT.md)
+- [Deployment (Render demo)](docs/DEPLOY_DEMO.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Development audit and checklist](docs/AUDIT_2026-12.md)
+- [n8n integration](docs/N8N_INTEGRATION.md)
+- [API notes](docs/API.md) · interactive docs at `/docs` on a running server
+
+## Known limitations
+
+See the "Remaining work" section of the [audit](docs/AUDIT_2026-12.md#remaining-work).

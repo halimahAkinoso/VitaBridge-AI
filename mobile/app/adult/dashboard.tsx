@@ -54,6 +54,10 @@ type PreventionOverview = {
     available: boolean;
     message: string;
   };
+  assessment_status?: {
+    baseline: 'completed' | 'not_started';
+    hearing_vision: 'completed' | 'not_started';
+  };
   latest_clinician_review?: {
     decision: string;
     risk: string;
@@ -367,16 +371,32 @@ export default function AdultDashboard() {
         <ActionCard
           icon="📋"
           title="Baseline Brain Health Assessment"
-          description="Begin your baseline health information and preventive assessment."
-          buttonText="Start Assessment"
+          description={
+            journey?.assessment_status?.baseline === 'completed'
+              ? 'Saved. You can update it at any time; each update is kept in your history.'
+              : 'Begin your baseline health information and preventive assessment.'
+          }
+          buttonText={
+            journey?.assessment_status?.baseline === 'completed'
+              ? '✓ Saved · Update'
+              : 'Start Assessment'
+          }
           onPress={() => navigate('/adult/screening')}
         />
 
         <ActionCard
           icon="👂"
           title="Hearing and Vision Screening"
-          description="Complete the hearing and vision checks that help provide context for cognitive screening."
-          buttonText="Start Hearing & Vision"
+          description={
+            journey?.assessment_status?.hearing_vision === 'completed'
+              ? 'Saved. You can record it again if anything changes.'
+              : 'Complete the hearing and vision checks that help provide context for cognitive screening.'
+          }
+          buttonText={
+            journey?.assessment_status?.hearing_vision === 'completed'
+              ? '✓ Saved · Update'
+              : 'Start Hearing & Vision'
+          }
           onPress={() =>
             navigate('/adult/screening/hearing-vision')
           }
