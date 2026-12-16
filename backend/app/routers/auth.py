@@ -167,6 +167,91 @@ def register(
 
 
 # --------------------------------------------------
+# STAFF SIGN-UP WITH A CLINIC INVITATION CODE
+# A new staff member creates their account with the code a clinic gave
+# them in person. The membership waits for approval by someone in the
+# clinic who manages staff. Someone who already has an account signs in
+# and enters the code instead (POST /api/clinics/staff-invitations/redeem),
+# so nobody needs a second account to work in another clinic.
+# --------------------------------------------------
+
+class StaffRegisterRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=150)
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=128)
+    invitation_code: str = Field(min_length=6, max_length=20)
+
+    _password_policy = field_validator("password")(check_new_password)
+
+
+@router.post("/register-staff", status_code=status.HTTP_201_CREATED)
+def register_staff(
+    payload: StaffRegisterRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    # Imported here: the clinics router imports from the users router.
+    from app.routers.clinics import (
+        _check_redeem_throttle,
+        _record_redeem_failure,
+        _serialize_clinic,
+        find_staff_invitation,
+        join_clinic_with_invitation,
+    )
+
+    email = str(payload.email).lower().strip()
+    throttle_key = ("staff-signup", request.client.host if request.client else "unknown")
+    _check_redeem_throttle(throttle_key)
+    invitation = find_staff_invitation(db, payload.invitation_code, email)
+    if invitation is None:
+        _record_redeem_failure(throttle_key)
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="This code is not valid or has expired. Check it with the clinic.",
+        )
+    if db.query(User).filter(User.email == email).first():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "An account with this email already exists. Sign in and enter "
+                "the code under Clinics to join this clinic."
+            ),
+        )
+    user = User(
+        name=payload.name.strip(),
+        email=email,
+        role="staff",
+        password_hash=hash_password(payload.password),
+        language="en",
+    )
+    try:
+        db.add(user)
+        db.flush()
+        membership = join_clinic_with_invitation(db, user, invitation)
+        db.commit()
+        db.refresh(user)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists.",
+        )
+    from app.models import Clinic
+
+    clinic = db.query(Clinic).filter(Clinic.id == invitation.clinic_id).first()
+    token = create_token({"sub": str(user.id), "email": user.email, "role": user.role})
+    return {
+        "message": (
+            f"Account created. {clinic.name} must approve you before you can "
+            "use the clinic."
+        ),
+        "token": token,
+        "user": user_response(user),
+        "clinic": _serialize_clinic(clinic, membership=membership),
+    }
+
+
+# --------------------------------------------------
 # ADMINISTRATOR: CREATE DOCTOR ACCOUNT
 # --------------------------------------------------
 

@@ -148,6 +148,8 @@ class ClinicalAuditLog(Base):
     entity_type = Column(String(40), nullable=False)
     entity_id = Column(String(64), nullable=True)
     person_id = Column(Integer, ForeignKey("persons.id"), nullable=True, index=True)
+    # Clinic in whose context the action happened, when there is one.
+    clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=True, index=True)
     details = Column(JSON, nullable=False, default=dict)
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
 
@@ -225,11 +227,15 @@ class Clinic(Base):
 
 
 class ClinicMembership(Base):
-    """A healthcare professional's membership of a clinic.
+    """One person's membership of one clinic. A person may hold several,
+    each with its own title, permissions and status.
 
-    role: CLINICIAN (clinical access, can register and invite patients,
-    send and accept referrals) or CLINIC_ADMIN (all of that, plus managing
-    the clinic's members).
+    role: the job title (see app.services.permissions.TITLES): CLINIC_ADMIN,
+          DOCTOR, NURSE, SPECIALIST, RECEPTIONIST or SCREENING_ASSISTANT.
+          The legacy value CLINICIAN means DOCTOR.
+    permissions: explicit permission list, or NULL for the title's defaults.
+    status: PENDING_APPROVAL, ACTIVE, SUSPENDED or REMOVED. is_active mirrors
+          status == ACTIVE for older code paths.
     """
 
     __tablename__ = "clinic_memberships"
@@ -240,10 +246,17 @@ class ClinicMembership(Base):
     id = Column(Integer, primary_key=True, index=True)
     clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
-    role = Column(String(30), nullable=False, default="CLINICIAN")
+    role = Column(String(30), nullable=False, default="DOCTOR")
     is_active = Column(Boolean, nullable=False, default=True)
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    permissions = Column(JSON, nullable=True)
+    status = Column(String(30), nullable=True, default="ACTIVE")
+    specialty = Column(String(100), nullable=True)
+    invitation_id = Column(Integer, ForeignKey("clinic_invitations.id"), nullable=True)
+    approved_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    approved_at = Column(DateTime(timezone=True), nullable=True)
+    updated_at = Column(DateTime(timezone=True), nullable=True)
 
 
 class PatientClinicLink(Base):
@@ -272,6 +285,12 @@ class PatientClinicLink(Base):
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
     ended_at = Column(DateTime(timezone=True), nullable=True)
     ended_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    # FULL: the whole record. REFERRAL: only records shared with the referral
+    # and anything added after the link began. The patient or guardian can
+    # widen a REFERRAL link to FULL.
+    access_scope = Column(String(20), nullable=True, default="FULL")
+    scope_changed_at = Column(DateTime(timezone=True), nullable=True)
+    scope_changed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
 
 
 class ClinicInvitation(Base):
@@ -279,7 +298,17 @@ class ClinicInvitation(Base):
 
     kind CLAIM_PROFILE: hands a clinic-registered profile to the patient or
     guardian who redeems it. kind CONNECT: links one of the redeemer's own
-    profiles to the clinic. Only a SHA-256 hash of the code is stored.
+    profiles to the clinic. kind STAFF_JOIN: lets a staff member join the
+    clinic with the given title and permissions, after approval.
+    Only a SHA-256 hash of the code is stored.
+
+    status: PENDING, ACCEPTED (patient connected/claimed), REDEEMED (staff
+    code used, awaiting approval), APPROVED, REJECTED, DECLINED, REVOKED.
+    EXPIRED is derived from expires_at.
+
+    Accountability: created_by generated the code; issued_by handed it over
+    through delivery_channel (IN_PERSON today; EMAIL/SMS once a provider is
+    approved); responded_by used it; approved_by approved the result.
     invitee_user_id is set when the clinic addressed the request to an
     existing account, so it also appears in that account's app.
     """
@@ -299,6 +328,17 @@ class ClinicInvitation(Base):
     expires_at = Column(DateTime(timezone=True), nullable=False)
     responded_at = Column(DateTime(timezone=True), nullable=True)
     responded_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    title = Column(String(30), nullable=True)
+    permissions = Column(JSON, nullable=True)
+    specialty = Column(String(100), nullable=True)
+    invitee_email = Column(String(320), nullable=True)
+    invitee_phone = Column(String(30), nullable=True)
+    delivery_channel = Column(String(20), nullable=True)
+    issued_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    issued_at = Column(DateTime(timezone=True), nullable=True)
+    approved_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    approved_at = Column(DateTime(timezone=True), nullable=True)
+    regenerated_from_id = Column(Integer, nullable=True)
 
 
 class ClinicReferral(Base):
@@ -321,13 +361,19 @@ class ClinicReferral(Base):
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
     decided_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     decided_at = Column(DateTime(timezone=True), nullable=True)
+    # Screening ids the referring clinician chose to share. The receiving
+    # clinic sees these plus anything added after it accepts, not the
+    # patient's full history (see PatientClinicLink.access_scope).
+    shared_screening_ids = Column(JSON, nullable=True)
 
 
 class GuardianVerification(Base):
-    """A clinic's record that it checked a guardian's identity and
-    relationship to a child (for example, in person with documents).
+    """A clinic's record that its staff checked a guardian's identity and
+    relationship to a child in person. VitaBridge does not check identity
+    documents itself; this records what clinic staff did.
 
-    Valid only while guardian_user_id is still the child's owner account.
+    Valid only while status is VERIFIED and guardian_user_id is still the
+    child's owner account.
     """
 
     __tablename__ = "guardian_verifications"
@@ -339,3 +385,9 @@ class GuardianVerification(Base):
     method = Column(String(40), nullable=False)
     verified_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     verified_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    guardian_name = Column(String(150), nullable=True)
+    relationship = Column(String(60), nullable=True)
+    status = Column(String(20), nullable=True, default="VERIFIED")
+    notes = Column(Text, nullable=True)
+    revoked_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)

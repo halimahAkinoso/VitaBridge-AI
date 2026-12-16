@@ -22,10 +22,14 @@ from app.routers.users import get_current_user
 from app.services.instrument_registry import list_instruments
 from app.services.clinical_nlp import extract_features
 from app.services.clinical_audit import record_clinical_action
+from app.services import permissions as P
 from app.services.access import (
     accessible_person_ids,
+    is_staff_account,
+    record_scope,
     require_person_access,
     require_professional,
+    visible_screenings_clause,
 )
 from app.services.notify import dispatch_in_background, enqueue_event
 
@@ -563,7 +567,7 @@ def screening_instruments(
         "adult": "adult",
     }.get(current_user.role)
 
-    if current_user.role in ("doctor", "admin"):
+    if current_user.role in ("doctor", "staff", "admin"):
         allowed = {"child", "adult"}
     elif role_pathway:
         allowed = {role_pathway}
@@ -1157,6 +1161,10 @@ def adult_clinician_queue(
             .order_by(AdultClinicalReview.created_at.desc())
             .first()
         )
+        if latest_review is not None:
+            scope = record_scope(db, current_user, person.id)
+            if scope is not None and not scope.allows(latest_review.created_at):
+                latest_review = None  # from before a referral-scoped link
         latest_assessment_at = _latest_assessment_time(baseline)
         review_time = (
             latest_review.created_at.isoformat()
@@ -1211,7 +1219,7 @@ def create_adult_clinical_review(
     db: Session = Depends(get_db),
 ):
     require_clinician(current_user)
-    require_person_access(db, current_user, person_id)
+    clinic_id = require_person_access(db, current_user, person_id, P.REVIEWS_DECIDE)
     person = (
         db.query(Person)
         .filter(Person.id == person_id, Person.type == "adult")
@@ -1263,6 +1271,7 @@ def create_adult_clinical_review(
                 "referral_id": referral.id if referral else None,
                 "referral_specialty": payload.referral_specialty,
             },
+            clinic_id=clinic_id,
         )
         enqueue_event(
             db,
@@ -1359,6 +1368,7 @@ def get_child_clinician_queue(
             Screening.kind == "CHILD_DEVELOPMENT",
             Screening.clinician_reviewed == False,
             Screening.person_id.in_(accessible_person_ids(db, current_user)),
+            visible_screenings_clause(db, current_user),
         )
         .order_by(Screening.created_at.asc())
         .all()
@@ -1409,7 +1419,10 @@ def review_child_screening(
             detail="Child screening record not found.",
         )
 
-    require_person_access(db, current_user, record.person_id)
+    clinic_id = require_person_access(db, current_user, record.person_id, P.REVIEWS_DECIDE)
+    scope = record_scope(db, current_user, record.person_id)
+    if scope is None or not scope.allows(record.created_at, record.id):
+        raise HTTPException(status_code=404, detail="Child screening record not found.")
 
     if record.clinician_reviewed:
         raise HTTPException(
@@ -1457,6 +1470,7 @@ def review_child_screening(
                 "referral_id": referral.id if referral else None,
                 "referral_specialty": payload.referral_specialty,
             },
+            clinic_id=clinic_id,
         )
         owner_id = (
             db.query(Person.owner_id)
@@ -1535,7 +1549,7 @@ def get_referral_tracking(
             Referral.person_id == -1
         )
 
-    elif current_user.role == "doctor":
+    elif is_staff_account(current_user):
         query = db.query(Referral).filter(
             Referral.person_id.in_(accessible_person_ids(db, current_user))
         )
@@ -1549,6 +1563,18 @@ def get_referral_tracking(
     referrals = query.order_by(
         Referral.created_at.desc()
     ).all()
+
+    if is_staff_account(current_user):
+        # Referral-scoped clinic links do not reveal earlier referrals.
+        scopes: dict[int, object] = {}
+        visible = []
+        for item in referrals:
+            if item.person_id not in scopes:
+                scopes[item.person_id] = record_scope(db, current_user, item.person_id)
+            scope = scopes[item.person_id]
+            if scope is not None and scope.allows(item.created_at):
+                visible.append(item)
+        referrals = visible
 
     names = dict(
         db.query(Person.id, Person.name)
@@ -1606,7 +1632,7 @@ def update_referral_status(
             detail="Referral not found.",
         )
 
-    require_person_access(db, current_user, referral.person_id)
+    clinic_id = require_person_access(db, current_user, referral.person_id, P.FOLLOWUP_MANAGE)
 
     previous_status = referral.status
     referral.status = payload.status
@@ -1624,6 +1650,7 @@ def update_referral_status(
                     "previous_status": previous_status,
                     "new_status": payload.status,
                 },
+                clinic_id=clinic_id,
             )
             owner_id = (
                 db.query(Person.owner_id)

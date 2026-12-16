@@ -5,6 +5,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from jose import JWTError
 
@@ -86,26 +87,45 @@ def serialize_person(person: Person):
 
 
 def guardian_verification(db: Session, person: Person) -> Optional[dict]:
-    """Latest clinic verification of the child's current guardian account."""
+    """The child's guardian relationship, self-declared or clinic-verified.
+
+    VERIFIED_BY_CLINIC means named clinic staff recorded that they checked
+    the guardian's identity and relationship in person. VitaBridge does not
+    check identity documents itself. Staff notes are not included here.
+    """
     if person.type != "child":
         return None
+    baseline = person.baseline or {}
+    declared = {
+        "guardian_name": baseline.get("guardian_name"),
+        "relationship": baseline.get("relationship"),
+        "declared_at": baseline.get("guardian_declared_at") or baseline.get("consent_recorded_at"),
+    }
     row = (
-        db.query(GuardianVerification, Clinic.name)
+        db.query(GuardianVerification, Clinic.name, User.name)
         .join(Clinic, Clinic.id == GuardianVerification.clinic_id)
+        .join(User, User.id == GuardianVerification.verified_by)
         .filter(
             GuardianVerification.child_person_id == person.id,
             GuardianVerification.guardian_user_id == person.owner_id,
+            or_(GuardianVerification.status.is_(None), GuardianVerification.status == "VERIFIED"),
         )
         .order_by(GuardianVerification.verified_at.desc())
         .first()
     )
     if not row:
-        return {"status": "SELF_DECLARED"}
-    verification, clinic_name = row
+        return {"status": "SELF_DECLARED", "self_declared": declared}
+    verification, clinic_name, staff_name = row
     return {
         "status": "VERIFIED_BY_CLINIC",
+        "self_declared": declared,
+        "verification_id": verification.id,
+        "clinic_id": verification.clinic_id,
         "clinic_name": clinic_name,
+        "guardian_name": verification.guardian_name,
+        "relationship": verification.relationship,
         "method": verification.method,
+        "verified_by_name": staff_name,
         "verified_at": verification.verified_at.isoformat(),
     }
 

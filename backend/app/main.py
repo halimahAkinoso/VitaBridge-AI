@@ -14,6 +14,8 @@ from fastapi.responses import FileResponse
 # Import models before creating database tables
 from app import models
 from app.core.database import engine, Base, ensure_screening_submission_id
+from app.core.migrations import upgrade as schema_upgrade
+from app.services.access import ClinicContextMiddleware
 
 # Import application routers
 from app.routers import (
@@ -31,6 +33,7 @@ from app.routers import (
 # Create database tables
 Base.metadata.create_all(bind=engine)
 ensure_screening_submission_id()
+schema_upgrade(engine)
 
 # Initialize FastAPI
 app = FastAPI(
@@ -55,6 +58,10 @@ cors_origins = [
     for origin in os.getenv("CORS_ORIGINS", default_cors_origins).split(",")
     if origin.strip()
 ]
+
+# Reads the optional X-Clinic-Id header ("acting in clinic N") for the
+# request. Added before CORS so CORS stays the outermost layer.
+app.add_middleware(ClinicContextMiddleware)
 
 app.add_middleware(
     CORSMiddleware,

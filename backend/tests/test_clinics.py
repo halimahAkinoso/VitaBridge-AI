@@ -278,10 +278,13 @@ def test_clinic_admin_manages_members_and_clinician_cannot():
         json={"is_active": False},
     ).status_code == 409
     mine = client.get("/api/clinics", headers=auth(lead)).json()["clinics"]
-    assert mine == [
-        {"id": clinic, "name": mine[0]["name"], "location": "Synthetic City",
-         "is_active": True, "my_role": "CLINIC_ADMIN"}
-    ]
+    assert len(mine) == 1
+    assert {k: mine[0][k] for k in ("id", "location", "is_active", "my_role", "my_status")} == {
+        "id": clinic, "location": "Synthetic City", "is_active": True,
+        "my_role": "CLINIC_ADMIN", "my_status": "ACTIVE",
+    }
+    # Clinic administrators are non-clinical: no record permissions.
+    assert "records.view" not in mine[0]["my_permissions"]
 
 
 # ---------------------------------------------- 1 & 2: clinic registration

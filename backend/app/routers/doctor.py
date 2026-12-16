@@ -16,10 +16,14 @@ from app.models import (
     User,
 )
 from app.routers.users import get_current_user
+from app.services import permissions as P
 from app.services.access import (
     accessible_person_ids,
+    memberships_with,
+    record_scope,
     require_person_access,
     require_professional,
+    visible_screenings_clause,
 )
 from app.services.clinical_audit import record_clinical_action, serialize_audit
 
@@ -51,8 +55,17 @@ def require_practitioner(
 def require_clinical_access(
     current_user: User = Depends(get_current_user),
 ):
-    """Patient records: healthcare professionals only, scoped by clinic."""
+    """Clinic staff accounts; each endpoint then checks clinic permissions."""
     return require_professional(current_user)
+
+
+def require_records_role(db: Session, user: User) -> None:
+    """Clinical overviews need records.view in at least one active clinic."""
+    if not memberships_with(db, user, P.RECORDS_VIEW):
+        raise HTTPException(
+            status_code=403,
+            detail="Your clinic role does not include access to clinical records.",
+        )
 
 
 # ============================================================
@@ -111,8 +124,10 @@ def dashboard(
     db: Session = Depends(get_db),
     practitioner: User = Depends(require_clinical_access),
 ):
+    require_records_role(db, practitioner)
     ids = accessible_person_ids(db, practitioner)
-    in_scope = Screening.person_id.in_(ids)
+    # Referral-scoped links only expose shared and newer screenings.
+    in_scope = visible_screenings_clause(db, practitioner)
 
     total_patients = db.query(Person).filter(Person.id.in_(ids)).count()
 
@@ -145,7 +160,7 @@ def dashboard(
         .count()
     )
 
-    adult_items = _adult_queue_items(db, ids)
+    adult_items = _adult_queue_items(db, ids, practitioner)
     adult_pending = sum(1 for item in adult_items if item["pending_review"])
 
     follow_up_cases = (
@@ -243,7 +258,11 @@ def get_screening_detail(
         )
 
     record, person = result
-    require_person_access(db, practitioner, person.id)
+    clinic_id = require_person_access(db, practitioner, person.id)
+    scope = record_scope(db, practitioner, person.id)
+    if scope is None or not scope.allows(record.created_at, record.id):
+        # Referral-scoped access does not include this older record.
+        raise HTTPException(status_code=404, detail="Screening record not found.")
 
     # Reading a patient record is an auditable access.
     record_clinical_action(
@@ -253,26 +272,39 @@ def get_screening_detail(
         "screening",
         record.id,
         person_id=person.id,
-        details={"screening_kind": record.kind},
+        details={
+            "screening_kind": record.kind,
+            "access_scope": "FULL" if scope.full else "REFERRAL",
+        },
+        clinic_id=clinic_id,
     )
     db.commit()
 
-    previous = (
-        db.query(Screening)
-        .filter(Screening.person_id == person.id, Screening.id != record.id)
-        .order_by(Screening.created_at.desc())
-        .limit(10)
-        .all()
-    )
-    referrals = (
-        db.query(Referral)
-        .filter(Referral.person_id == person.id)
-        .order_by(Referral.created_at.desc())
-        .all()
-    )
+    previous = [
+        item
+        for item in (
+            db.query(Screening)
+            .filter(Screening.person_id == person.id, Screening.id != record.id)
+            .order_by(Screening.created_at.desc())
+            .limit(50)
+            .all()
+        )
+        if scope.allows(item.created_at, item.id)
+    ][:10]
+    referrals = [
+        item
+        for item in (
+            db.query(Referral)
+            .filter(Referral.person_id == person.id)
+            .order_by(Referral.created_at.desc())
+            .all()
+        )
+        if scope.allows(item.created_at)
+    ]
 
     return {
         "id": record.id,
+        "access_scope": "FULL" if scope.full else "REFERRAL",
         "history": [
             {
                 "id": item.id,
@@ -359,7 +391,10 @@ def review(
             detail="Screening record not found.",
         )
 
-    require_person_access(db, practitioner, record.person_id)
+    clinic_id = require_person_access(db, practitioner, record.person_id, P.REVIEWS_DECIDE)
+    scope = record_scope(db, practitioner, record.person_id)
+    if scope is None or not scope.allows(record.created_at, record.id):
+        raise HTTPException(status_code=404, detail="Screening record not found.")
 
     if record.clinician_reviewed:
         raise HTTPException(
@@ -388,6 +423,7 @@ def review(
                 "decision": payload.decision.strip()[:50],
                 "legacy_endpoint": True,
             },
+            clinic_id=clinic_id,
         )
         db.commit()
         db.refresh(record)
@@ -437,7 +473,7 @@ def referral(
     db: Session = Depends(get_db),
     practitioner: User = Depends(require_clinical_access),
 ):
-    require_person_access(db, practitioner, person_id)
+    clinic_id = require_person_access(db, practitioner, person_id, P.REFERRALS_CREATE)
     person = (
         db.query(Person)
         .filter(Person.id == person_id)
@@ -468,6 +504,7 @@ def referral(
             new_referral.id,
             person_id=person_id,
             details={"referral_specialty": new_referral.specialty},
+            clinic_id=clinic_id,
         )
         db.commit()
         db.refresh(new_referral)
@@ -495,7 +532,7 @@ def referral(
 # GET /api/doctor/review-queue
 # ============================================================
 
-def _adult_queue_items(db: Session, person_ids) -> list[dict]:
+def _adult_queue_items(db: Session, person_ids, user: Optional[User] = None) -> list[dict]:
     """One item per adult with saved assessments, pending if newer than review.
 
     `person_ids` is the caller's accessible-patients sub-query.
@@ -526,6 +563,10 @@ def _adult_queue_items(db: Session, person_ids) -> list[dict]:
             continue
         latest = _latest_assessment_time(baseline)
         review = latest_reviews.get(person.id)
+        if review is not None and user is not None:
+            scope = record_scope(db, user, person.id)
+            if scope is not None and not scope.allows(review.created_at):
+                review = None  # earlier review from outside this referral
         review_time = (
             review.created_at.isoformat() if review and review.created_at else ""
         )
@@ -558,6 +599,7 @@ def review_queue(
     practitioner: User = Depends(require_clinical_access),
 ):
     items: list[dict] = []
+    require_records_role(db, practitioner)
     ids = accessible_person_ids(db, practitioner)
 
     if category in ("all", "child"):
@@ -567,6 +609,7 @@ def review_queue(
             .filter(
                 Screening.kind == "CHILD_DEVELOPMENT",
                 Screening.person_id.in_(ids),
+                visible_screenings_clause(db, practitioner),
             )
             .all()
         )
@@ -590,7 +633,7 @@ def review_queue(
             )
 
     if category in ("all", "adult"):
-        items.extend(_adult_queue_items(db, ids))
+        items.extend(_adult_queue_items(db, ids, practitioner))
 
     if status == "pending":
         items = [item for item in items if item["pending_review"]]
