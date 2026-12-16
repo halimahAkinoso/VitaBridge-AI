@@ -294,7 +294,7 @@ export default function AdultProfileScreen() {
 
   if (loading) {
     return (
-      <Screen>
+      <Screen title="Your profile" fallbackHref="/adult/dashboard">
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={COLORS.teal} />
           <Text style={styles.loadingText}>Loading your profile...</Text>
@@ -304,7 +304,7 @@ export default function AdultProfileScreen() {
   }
 
   return (
-    <Screen>
+    <Screen title="Your profile" fallbackHref="/adult/dashboard">
       <KeyboardAvoidingView
         style={styles.container}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -583,7 +583,7 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   notice: {
-    backgroundColor: '#E7F4F2',
+    backgroundColor: '#E3F2EE',
     padding: 16,
     borderRadius: 13,
     marginBottom: 20,
@@ -622,7 +622,7 @@ const styles = StyleSheet.create({
     marginTop: 20,
   },
   errorBox: {
-    backgroundColor: '#FCECEC',
+    backgroundColor: '#FCE8E6',
     padding: 14,
     borderRadius: 12,
     marginBottom: 16,

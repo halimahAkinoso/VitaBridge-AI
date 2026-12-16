@@ -130,18 +130,18 @@ export default function CreateDoctorScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F0F6F5',
+    backgroundColor: '#FAF8F4',
     padding: 22,
   },
   heading: {
     fontSize: 25,
     fontWeight: '700',
-    color: '#19313A',
+    color: '#1F2A2E',
     marginTop: 30,
   },
   subtitle: {
     fontSize: 14,
-    color: '#62757A',
+    color: '#55636A',
     marginTop: 8,
     marginBottom: 25,
   },
@@ -153,14 +153,14 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#19313A',
+    color: '#1F2A2E',
     marginBottom: 8,
     marginTop: 12,
   },
   input: {
     height: 50,
     borderWidth: 1,
-    borderColor: '#D9E7E5',
+    borderColor: '#E2DED6',
     borderRadius: 10,
     paddingHorizontal: 13,
     fontSize: 15,
@@ -168,7 +168,7 @@ const styles = StyleSheet.create({
   },
   button: {
     height: 52,
-    backgroundColor: '#159C91',
+    backgroundColor: '#0F5E57',
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
@@ -187,7 +187,7 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   backText: {
-    color: '#245B83',
+    color: '#1F5C8A',
     fontWeight: '600',
   },
 });

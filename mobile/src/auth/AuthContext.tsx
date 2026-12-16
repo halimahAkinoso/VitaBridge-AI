@@ -17,6 +17,7 @@ import {
   setAuthToken,
   setUnauthorizedHandler,
 } from '../api';
+import { clearAllDrafts } from '../lib/drafts';
 import { getToken, removeToken, saveToken } from './tokenStorage';
 import type { Role } from './routes';
 
@@ -161,6 +162,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     setSessionExpired(false);
+    // Unfinished answers must not stay on a shared device.
+    await clearAllDrafts().catch(() => undefined);
     await clearSession();
   }, [clearSession]);
 

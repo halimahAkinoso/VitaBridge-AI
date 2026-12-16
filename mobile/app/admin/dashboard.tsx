@@ -1,183 +1,139 @@
-
 import React from 'react';
+import { SafeAreaView, ScrollView, StyleSheet, View } from 'react-native';
+import { router } from 'expo-router';
+import { useQuery } from '@tanstack/react-query';
+
+import { getClinicalAuditLog, getNotificationOutbox } from '../../src/api';
+import { DashboardTopBar } from '../../src/features/DashboardTopBar';
+import { errorMessage } from '../../src/lib/errors';
+import { auditActionLabel, formatDateTime } from '../../src/lib/format';
 import {
-  View,
-  Text,
-  StyleSheet,
-  Pressable,
-  ScrollView,
-} from 'react-native';
-import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { COLORS } from '../../src/theme';
+  ActionCard,
+  AppText,
+  Banner,
+  Card,
+  CONTENT_MAX_WIDTH,
+  LoadingState,
+  Section,
+  StatusBadge,
+  palette,
+  spacing,
+} from '../../src/ui';
+
+type AuditEntry = {
+  id: number;
+  actor_name: string | null;
+  actor_role: string;
+  action: string;
+  entity_type: string;
+  entity_id: string | null;
+  created_at: string | null;
+};
+
+type OutboxEvent = {
+  id: number;
+  event_type: string;
+  status: string;
+  attempts: number;
+  created_at: string | null;
+};
 
 export default function AdminDashboard() {
-  const router = useRouter();
+  const audit = useQuery({
+    queryKey: ['audit-log'],
+    queryFn: async () => (await getClinicalAuditLog(30)).data,
+  });
+  const outbox = useQuery({
+    queryKey: ['outbox'],
+    queryFn: async () => (await getNotificationOutbox()).data,
+  });
+
+  const entries: AuditEntry[] = audit.data?.entries ?? [];
+  const events: OutboxEvent[] = outbox.data?.events ?? [];
 
   return (
-    <ScrollView style={styles.container}>
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.heading}>Administrator</Text>
-          <Text style={styles.subtitle}>
-            VitaBridge Management Dashboard
-          </Text>
+    <SafeAreaView style={styles.safe}>
+      <ScrollView contentContainerStyle={styles.scroll}>
+        <View style={styles.column}>
+          <DashboardTopBar subtitle="Administration" />
+
+          <Section title="Accounts">
+            <ActionCard
+              icon="account-plus-outline"
+              title="Create a healthcare professional account"
+              description="Only administrators can create professional accounts"
+              onPress={() => router.push('/admin/create-doctor')}
+            />
+            <ActionCard
+              icon="clipboard-list-outline"
+              title="Review queue"
+              description="Administrators can also review submissions"
+              onPress={() => router.push('/doctor/queue')}
+            />
+          </Section>
+
+          <Section
+            title="Audit trail"
+            description="Professional actions on records. Clinical note text is never stored here."
+          >
+            {audit.isLoading ? (
+              <LoadingState label="Loading audit trail…" />
+            ) : audit.isError ? (
+              <Banner tone="danger">{errorMessage(audit.error)}</Banner>
+            ) : entries.length === 0 ? (
+              <AppText tone="muted">No actions recorded yet.</AppText>
+            ) : (
+              <Card>
+                {entries.map((entry, index) => (
+                  <View key={entry.id} style={[styles.row, index > 0 && styles.divider]}>
+                    <AppText variant="bodyStrong">{auditActionLabel(entry.action)}</AppText>
+                    <AppText variant="caption" tone="muted">
+                      {entry.actor_name ?? 'Unknown'} ({entry.actor_role}) ·{' '}
+                      {entry.entity_type} #{entry.entity_id} · {formatDateTime(entry.created_at)}
+                    </AppText>
+                  </View>
+                ))}
+              </Card>
+            )}
+          </Section>
+
+          <Section title="Notification automation (n8n)">
+            {outbox.data ? (
+              <Banner
+                tone={outbox.data.delivery_enabled ? 'success' : 'info'}
+                title={outbox.data.delivery_enabled ? 'Delivery is on' : 'Delivery is off'}
+              >
+                {outbox.data.delivery_enabled
+                  ? 'Events are signed and sent to the configured n8n webhook. Messages contain no health information.'
+                  : 'Events are recorded but not sent. Delivery needs a configured, approved n8n webhook.'}
+              </Banner>
+            ) : null}
+            {outbox.isError ? (
+              <Banner tone="danger">{errorMessage(outbox.error)}</Banner>
+            ) : events.length ? (
+              <Card>
+                {events.slice(0, 15).map((event, index) => (
+                  <View key={event.id} style={[styles.row, index > 0 && styles.divider]}>
+                    <AppText variant="bodyStrong">{event.event_type}</AppText>
+                    <AppText variant="caption" tone="muted">
+                      {formatDateTime(event.created_at)} · attempts {event.attempts}
+                    </AppText>
+                    <StatusBadge status={event.status} />
+                  </View>
+                ))}
+              </Card>
+            ) : null}
+          </Section>
         </View>
-
-        <Ionicons
-          name="shield-checkmark"
-          size={36}
-          color={COLORS.teal || '#159C91'}
-        />
-      </View>
-
-      <View style={styles.welcomeCard}>
-        <Text style={styles.welcomeTitle}>
-          Welcome to VitaBridge
-        </Text>
-        <Text style={styles.welcomeText}>
-          Manage practitioner access and oversee platform
-          administration.
-        </Text>
-      </View>
-
-      <Text style={styles.sectionTitle}>
-        Administration
-      </Text>
-
-      <Pressable
-        style={styles.actionCard}
-        onPress={() => router.push('/admin/create-doctor')}
-      >
-        <View style={styles.iconBox}>
-          <Ionicons
-            name="person-add"
-            size={25}
-            color="#159C91"
-          />
-        </View>
-
-        <View style={styles.actionContent}>
-          <Text style={styles.actionTitle}>
-            Create Doctor Account
-          </Text>
-          <Text style={styles.actionDescription}>
-            Register an authorised doctor on VitaBridge.
-          </Text>
-        </View>
-
-        <Ionicons
-          name="chevron-forward"
-          size={22}
-          color="#62757A"
-        />
-      </Pressable>
-
-      <Pressable
-        style={styles.actionCard}
-        onPress={() => router.push('/doctor/dashboard')}
-      >
-        <View style={styles.iconBox}>
-          <Ionicons
-            name="medkit"
-            size={25}
-            color="#159C91"
-          />
-        </View>
-
-        <View style={styles.actionContent}>
-          <Text style={styles.actionTitle}>
-            Doctor Dashboard
-          </Text>
-          <Text style={styles.actionDescription}>
-            Open the practitioner workspace.
-          </Text>
-        </View>
-
-        <Ionicons
-          name="chevron-forward"
-          size={22}
-          color="#62757A"
-        />
-      </Pressable>
-    </ScrollView>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F0F6F5',
-    padding: 20,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 25,
-    marginBottom: 25,
-  },
-  heading: {
-    fontSize: 25,
-    fontWeight: '700',
-    color: '#19313A',
-  },
-  subtitle: {
-    fontSize: 13,
-    color: '#62757A',
-    marginTop: 5,
-  },
-  welcomeCard: {
-    backgroundColor: '#159C91',
-    borderRadius: 16,
-    padding: 22,
-    marginBottom: 28,
-  },
-  welcomeTitle: {
-    fontSize: 21,
-    fontWeight: '700',
-    color: '#FFFFFF',
-    marginBottom: 8,
-  },
-  welcomeText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    lineHeight: 22,
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#19313A',
-    marginBottom: 14,
-  },
-  actionCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    padding: 16,
-    marginBottom: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  iconBox: {
-    width: 48,
-    height: 48,
-    borderRadius: 12,
-    backgroundColor: '#E7F4F2',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  actionContent: {
-    flex: 1,
-  },
-  actionTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#19313A',
-  },
-  actionDescription: {
-    fontSize: 12,
-    color: '#62757A',
-    marginTop: 5,
-  },
+  safe: { flex: 1, backgroundColor: palette.background },
+  scroll: { padding: spacing.lg, paddingBottom: spacing.xxxl },
+  column: { width: '100%', maxWidth: CONTENT_MAX_WIDTH, alignSelf: 'center', gap: spacing.lg },
+  row: { paddingVertical: spacing.sm, gap: 4 },
+  divider: { borderTopWidth: 1, borderTopColor: palette.border },
 });

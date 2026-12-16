@@ -436,7 +436,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   selectedDecision: {
-    backgroundColor: '#E7F3F0',
+    backgroundColor: '#E3F2EE',
     borderColor: COLORS.teal,
   },
   decisionText: {

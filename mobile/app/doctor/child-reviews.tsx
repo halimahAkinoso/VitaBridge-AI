@@ -105,7 +105,7 @@ export default function ChildReviewsScreen() {
   }
 
   return (
-    <Screen>
+    <Screen title="Child observations" fallbackHref="/doctor/dashboard">
       <ScrollView contentContainerStyle={s.container}>
         <Text style={s.title}>Child Screening Reviews</Text>
         <Text style={s.muted}>
@@ -244,7 +244,7 @@ const s = StyleSheet.create({
   input: { borderWidth: 1, borderColor: COLORS.border, borderRadius: 10, padding: 12, color: COLORS.text, backgroundColor: '#fff' },
   multiline: { minHeight: 82, textAlignVertical: 'top' },
   choice: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 11, borderRadius: 9, marginBottom: 6 },
-  choiceActive: { backgroundColor: '#E8F4F2' },
+  choiceActive: { backgroundColor: '#E3F2EE' },
   primary: { backgroundColor: COLORS.teal, padding: 15, borderRadius: 11, alignItems: 'center', marginTop: 20 },
   primaryText: { color: '#fff', fontWeight: '800' },
   secondary: { padding: 14, alignItems: 'center' },

@@ -347,3 +347,34 @@ export const sendNuraFeedback = (payload: {
 
 export const getClinicalAuditLog = (limit = 50) =>
   api.get('/doctor/audit-log', { params: { limit } });
+
+// --------------------------------------
+// PROFESSIONAL REVIEW QUEUE
+// --------------------------------------
+
+export type ReviewQueueItem = {
+  category: 'child' | 'adult';
+  queue_id: string;
+  screening_id: number | null;
+  person_id: number;
+  person_name: string;
+  age?: number | null;
+  age_months?: number | null;
+  title: string;
+  submitted_at: string | null;
+  pending_review: boolean;
+  status: string;
+  decision: string | null;
+};
+
+export const getReviewQueue = (params: {
+  category?: 'all' | 'child' | 'adult';
+  status?: 'all' | 'pending' | 'reviewed';
+  q?: string;
+  sort?: 'oldest' | 'newest';
+}) =>
+  api.get<{ count: number; items: ReviewQueueItem[] }>('/doctor/review-queue', {
+    params,
+  });
+
+export const getNotificationOutbox = () => api.get('/notifications/outbox');

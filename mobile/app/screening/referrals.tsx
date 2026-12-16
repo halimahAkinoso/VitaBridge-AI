@@ -36,7 +36,7 @@ export default function ReferralTrackingScreen() {
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   return (
-    <Screen>
+    <Screen title="Referrals" subtitle="Status of recorded referrals" fallbackHref="/">
       <ScrollView contentContainerStyle={s.container}>
         <Text style={s.title}>Referral Tracking</Text>
         <Text style={s.subtitle}>

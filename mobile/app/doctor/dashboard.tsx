@@ -1,265 +1,181 @@
-
 import React from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  Pressable,
-  ScrollView,
-} from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { useQuery } from '@tanstack/react-query';
 
-import { Screen } from '../../components/Screen';
-import { COLORS } from '../../src/theme';
+import { getDoctorDashboard } from '../../src/api';
+import { DashboardTopBar } from '../../src/features/DashboardTopBar';
+import { errorMessage } from '../../src/lib/errors';
+import { auditActionLabel, formatDateTime } from '../../src/lib/format';
+import {
+  ActionCard,
+  AppText,
+  Banner,
+  Card,
+  ErrorState,
+  LoadingState,
+  Section,
+  CONTENT_MAX_WIDTH,
+  palette,
+  radius,
+  spacing,
+} from '../../src/ui';
+import { SafeAreaView } from 'react-native';
 
-type DashboardCardProps = {
-  title: string;
-  description: string;
-  icon: React.ComponentProps<typeof MaterialCommunityIcons>['name'];
-  onPress: () => void;
+type Stats = {
+  needs_action: number;
+  child_pending: number;
+  adult_pending: number;
+  completed_reviews: number;
+  active_referrals: number;
+  follow_up_cases: number;
 };
 
-function DashboardCard({
-  title,
-  description,
-  icon,
-  onPress,
-}: DashboardCardProps) {
+type Activity = {
+  id: number;
+  actor_name: string | null;
+  action: string;
+  created_at: string | null;
+};
+
+function Stat({ label, value, tone }: { label: string; value: number; tone?: 'warning' }) {
   return (
-    <Pressable
-      style={({ pressed }) => [
-        styles.card,
-        pressed && styles.pressedCard,
-      ]}
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={title}
+    <View
+      style={[styles.stat, tone === 'warning' && value > 0 && styles.statWarn]}
+      accessible
+      accessibilityLabel={`${label}: ${value}`}
     >
-      <View style={styles.cardTop}>
-        <View style={styles.iconContainer}>
-          <MaterialCommunityIcons
-            name={icon}
-            size={29}
-            color={COLORS.teal}
-          />
-        </View>
-
-        <MaterialCommunityIcons
-          name="chevron-right"
-          size={26}
-          color={COLORS.muted}
-        />
-      </View>
-
-      <Text style={styles.cardTitle}>{title}</Text>
-      <Text style={styles.cardDescription}>{description}</Text>
-    </Pressable>
+      <AppText variant="title" tone={tone === 'warning' && value > 0 ? 'warning' : 'primary'}>
+        {value}
+      </AppText>
+      <AppText variant="caption" tone="muted">
+        {label}
+      </AppText>
+    </View>
   );
 }
 
 export default function DoctorDashboard() {
+  const query = useQuery({
+    queryKey: ['doctor-dashboard'],
+    queryFn: async () => (await getDoctorDashboard()).data,
+  });
+  const stats: Stats | undefined = query.data?.stats;
+  const activity: Activity[] = query.data?.recent_activity ?? [];
+
   return (
-    <Screen>
+    <SafeAreaView style={styles.safe}>
       <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.container}
+        contentContainerStyle={styles.scroll}
+        refreshControl={
+          <RefreshControl refreshing={query.isRefetching} onRefresh={query.refetch} />
+        }
       >
-        {/* BRAND HEADER */}
-        <View style={styles.header}>
-          <View style={styles.logo}>
-            <MaterialCommunityIcons
-              name="brain"
-              size={30}
-              color="#FFFFFF"
-            />
-          </View>
+        <View style={styles.column}>
+          <DashboardTopBar subtitle="Professional review" />
 
-          <View style={styles.brandText}>
-            <Text style={styles.brand}>VitaBridge</Text>
-            <Text style={styles.tagline}>
-              PROTECTING BRAIN HEALTH EARLIER
-            </Text>
-          </View>
-        </View>
+          {query.isLoading ? (
+            <LoadingState label="Loading review overview…" />
+          ) : query.isError ? (
+            <ErrorState message={errorMessage(query.error)} onRetry={query.refetch} />
+          ) : stats ? (
+            <>
+              <Card>
+                <AppText variant="overline" tone="muted">
+                  OVERVIEW
+                </AppText>
+                <View style={styles.stats}>
+                  <Stat label="Awaiting review" value={stats.needs_action} tone="warning" />
+                  <Stat label="Completed reviews" value={stats.completed_reviews} />
+                  <Stat label="Follow-up cases" value={stats.follow_up_cases} />
+                  <Stat label="Active referrals" value={stats.active_referrals} />
+                </View>
+              </Card>
 
-        {/* WELCOME */}
-        <View style={styles.welcomeSection}>
-          <Text style={styles.heading}>Practitioner Dashboard</Text>
+              <Section title="Review work">
+                <ActionCard
+                  icon="clipboard-list-outline"
+                  title="Review queue"
+                  description={`${stats.child_pending} child and ${stats.adult_pending} adult submissions awaiting review`}
+                  onPress={() => router.push('/doctor/queue')}
+                  testID="open-queue"
+                />
+                <ActionCard
+                  icon="head-heart-outline"
+                  title="Adult assessments"
+                  description="Review self-reported baseline and hearing & vision"
+                  onPress={() => router.push('/doctor/adult-reviews')}
+                />
+                <ActionCard
+                  icon="baby-face-outline"
+                  title="Child observations"
+                  description="Review caregiver developmental observations"
+                  onPress={() => router.push('/doctor/child-reviews')}
+                />
+                <ActionCard
+                  icon="account-arrow-right-outline"
+                  title="Referrals"
+                  description="Track and update referral status"
+                  onPress={() => router.push('/screening/referrals')}
+                />
+              </Section>
 
-          <Text style={styles.description}>
-            Welcome. Manage screening submissions, review
-            observations and follow up on referrals.
-          </Text>
-        </View>
+              <Section title="Recent activity">
+                {activity.length === 0 ? (
+                  <AppText tone="muted">No review activity recorded yet.</AppText>
+                ) : (
+                  <Card>
+                    {activity.map((item, index) => (
+                      <View
+                        key={item.id}
+                        style={[styles.activity, index > 0 && styles.divider]}
+                      >
+                        <AppText variant="bodyStrong">{auditActionLabel(item.action)}</AppText>
+                        <AppText variant="caption" tone="muted">
+                          {item.actor_name ?? 'Unknown'} · {formatDateTime(item.created_at)}
+                        </AppText>
+                      </View>
+                    ))}
+                  </Card>
+                )}
+              </Section>
 
-        {/* CHILD DEVELOPMENT */}
-        <Text style={styles.sectionTitle}>
-          Child Development
-        </Text>
-
-        <DashboardCard
-          title="Child Screening Reviews"
-          description="Open the clinician queue to review submitted child development observations."
-          icon="clipboard-text-search-outline"
-          onPress={() => router.push('/doctor/child-reviews')}
-        />
-
-        <DashboardCard
-          title="Adult Baseline Reviews"
-          description="Review adults' self-reported health and sensory history, then record your own recommendation."
-          icon="account-heart-outline"
-          onPress={() => router.push('/doctor/adult-reviews')}
-        />
-
-        {/* REFERRALS */}
-        <Text style={styles.sectionTitle}>
-          Referral Management
-        </Text>
-
-        <DashboardCard
-          title="Referral Tracking"
-          description="View referral records and follow their progress."
-          icon="clipboard-check-outline"
-          onPress={() => router.push('/screening/referrals')}
-        />
-
-        {/* GENERAL SCREENING */}
-        <Text style={styles.sectionTitle}>
-          Screening Management
-        </Text>
-
-        <DashboardCard
-          title="Screening Records"
-          description="Open the screening records area to access individual screening details."
-          icon="file-document-outline"
-          onPress={() => router.push('/doctor/screening/1')}
-        />
-
-        {/* INFORMATION */}
-        <View style={styles.notice}>
-          <MaterialCommunityIcons
-            name="shield-check-outline"
-            size={23}
-            color={COLORS.teal}
-          />
-
-          <Text style={styles.noticeText}>
-            VitaBridge supports preventive health awareness and
-            professional review. Screening observations are not
-            a diagnosis and should be interpreted by authorised
-            healthcare professionals.
-          </Text>
+              <Banner tone="info" title="Professional responsibility">
+                VitaBridge does not generate diagnoses, cognitive scores or risk
+                classifications. Every review, follow-up and referral is your
+                clinical decision and is recorded in the audit trail.
+              </Banner>
+            </>
+          ) : null}
         </View>
       </ScrollView>
-    </Screen>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    padding: 18,
-    paddingBottom: 35,
+  safe: { flex: 1, backgroundColor: palette.background },
+  scroll: { padding: spacing.lg, paddingBottom: spacing.xxxl },
+  column: {
+    width: '100%',
+    maxWidth: CONTENT_MAX_WIDTH,
+    alignSelf: 'center',
+    gap: spacing.lg,
   },
-  header: {
+  stats: {
     flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 28,
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    marginTop: spacing.sm,
   },
-  logo: {
-    width: 55,
-    height: 55,
-    borderRadius: 17,
-    backgroundColor: COLORS.teal,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
+  stat: {
+    flexGrow: 1,
+    flexBasis: '45%',
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: palette.primarySoft,
   },
-  brandText: {
-    flex: 1,
-  },
-  brand: {
-    fontSize: 23,
-    fontWeight: '800',
-    color: COLORS.blue,
-  },
-  tagline: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.7,
-    color: COLORS.teal,
-    marginTop: 4,
-  },
-  welcomeSection: {
-    marginBottom: 25,
-  },
-  heading: {
-    fontSize: 25,
-    fontWeight: '800',
-    color: COLORS.text,
-    marginBottom: 9,
-  },
-  description: {
-    fontSize: 14,
-    lineHeight: 22,
-    color: COLORS.muted,
-  },
-  sectionTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: COLORS.text,
-    marginBottom: 12,
-    marginTop: 8,
-  },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 18,
-    padding: 18,
-    marginBottom: 18,
-  },
-  pressedCard: {
-    opacity: 0.75,
-  },
-  cardTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 15,
-  },
-  iconContainer: {
-    width: 52,
-    height: 52,
-    borderRadius: 15,
-    backgroundColor: '#E8F5F3',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cardTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: COLORS.text,
-    marginBottom: 7,
-  },
-  cardDescription: {
-    fontSize: 13,
-    lineHeight: 20,
-    color: COLORS.muted,
-  },
-  notice: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: '#E8F5F3',
-    borderRadius: 15,
-    padding: 15,
-    marginTop: 8,
-  },
-  noticeText: {
-    flex: 1,
-    fontSize: 12,
-    lineHeight: 19,
-    color: COLORS.text,
-    marginLeft: 10,
-  },
+  statWarn: { backgroundColor: palette.warningSoft },
+  activity: { paddingVertical: spacing.sm, gap: 2 },
+  divider: { borderTopWidth: 1, borderTopColor: palette.border },
 });

@@ -9,7 +9,8 @@ import {
   View,
 } from 'react-native';
 import axios from 'axios';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { StatusBadge } from '../../src/ui';
 
 import { Screen } from '../../components/Screen';
 import { COLORS } from '../../src/theme';
@@ -19,6 +20,7 @@ import {
 } from '../../src/api';
 
 type AdultCase = {
+  pending_review?: boolean;
   person_id: number;
   name: string;
   dob?: string | null;
@@ -44,6 +46,7 @@ function responseSummary(value: unknown): string {
 }
 
 export default function AdultClinicalReviewsScreen() {
+  const { person: personParam } = useLocalSearchParams<{ person?: string }>();
   const [cases, setCases] = useState<AdultCase[]>([]);
   const [loading, setLoading] = useState(true);
   const [expandedId, setExpandedId] = useState<number | null>(null);
@@ -62,6 +65,10 @@ export default function AdultClinicalReviewsScreen() {
       setFeedback('');
       const { data } = await getAdultClinicianQueue();
       setCases(data.adults || []);
+      const requested = Number(personParam);
+      if (requested && (data.adults || []).some((c: AdultCase) => c.person_id === requested)) {
+        setExpandedId(requested);
+      }
     } catch (requestError: unknown) {
       console.error('Unable to load adult clinician queue:', requestError);
       const detail = axios.isAxiosError<{ detail?: unknown }>(requestError)
@@ -76,7 +83,7 @@ export default function AdultClinicalReviewsScreen() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [personParam]);
 
   useFocusEffect(
     useCallback(() => {
@@ -138,7 +145,7 @@ export default function AdultClinicalReviewsScreen() {
   };
 
   return (
-    <Screen>
+    <Screen title="Adult assessments" subtitle="Self-reported baseline and hearing & vision" fallbackHref="/doctor/dashboard">
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.title}>Adult Baseline Reviews</Text>
         <Text style={styles.subtitle}>
@@ -227,6 +234,8 @@ export default function AdultClinicalReviewsScreen() {
                     </Text>
                   </View>
                 ) : null}
+
+                <StatusBadge status={item.pending_review === false ? 'REVIEWED' : 'PENDING_REVIEW'} />
 
                 <Pressable
                   style={styles.reviewButton}
@@ -328,8 +337,8 @@ const styles = StyleSheet.create({
   subtitle: { color: COLORS.muted, fontSize: 13, lineHeight: 20, marginTop: 7, marginBottom: 15 },
   loader: { marginTop: 35 },
   feedback: { borderRadius: 10, padding: 12, marginBottom: 12, fontSize: 12, lineHeight: 18 },
-  error: { color: COLORS.danger, backgroundColor: '#FCECEC' },
-  success: { color: COLORS.success, backgroundColor: '#E8F5EF' },
+  error: { color: COLORS.danger, backgroundColor: '#FCE8E6' },
+  success: { color: COLORS.success, backgroundColor: '#E3F2EE' },
   emptyCard: { backgroundColor: COLORS.surface, borderRadius: 14, padding: 17, borderWidth: 1, borderColor: COLORS.border },
   card: { backgroundColor: COLORS.surface, borderRadius: 15, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: COLORS.border },
   personHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
@@ -340,8 +349,8 @@ const styles = StyleSheet.create({
   pendingStatus: { color: COLORS.accent, fontSize: 10, fontWeight: '800' },
   section: { color: COLORS.teal, fontSize: 11, fontWeight: '900', marginTop: 13, marginBottom: 5 },
   rowValue: { color: COLORS.text, fontSize: 12, lineHeight: 18, marginTop: 3 },
-  priorReview: { backgroundColor: '#F1F7F6', borderRadius: 10, padding: 11, marginTop: 10 },
-  reviewButton: { backgroundColor: '#E7F4F2', borderRadius: 10, padding: 12, alignItems: 'center', marginTop: 13 },
+  priorReview: { backgroundColor: '#FAF8F4', borderRadius: 10, padding: 11, marginTop: 10 },
+  reviewButton: { backgroundColor: '#E3F2EE', borderRadius: 10, padding: 12, alignItems: 'center', marginTop: 13 },
   reviewButtonText: { color: COLORS.teal, fontSize: 12, fontWeight: '900' },
   form: { marginTop: 6 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },

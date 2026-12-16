@@ -4,70 +4,111 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  SafeAreaView,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   View,
 } from 'react-native';
-import axios from 'axios';
-import { router } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
-import { Screen } from '../components/Screen';
-import { COLORS } from '../src/theme';
-import { agentChat, getNuraContext } from '../src/api';
+import { agentChat, getNuraContext, sendNuraFeedback } from '../src/api';
+import { useAuth } from '../src/auth/AuthContext';
+import { homeFor } from '../src/auth/routes';
+import { errorMessage } from '../src/lib/errors';
+import {
+  AppText,
+  Banner,
+  CONTENT_MAX_WIDTH,
+  ScreenHeader,
+  palette,
+  radius,
+  spacing,
+  TOUCH_TARGET,
+  useTextScale,
+} from '../src/ui';
+
+type Source = 'saved_records' | 'education_library' | 'language_model' | 'safety_escalation' | 'intro';
 
 type Message = {
   id: string;
   role: 'nura' | 'you';
   text: string;
+  source?: Source;
+  replyId?: string;
+  urgent?: boolean;
+  failed?: boolean;
+  feedback?: 'helpful' | 'not_helpful';
 };
 
-function NuraMessageText({
-  message,
-  isArabic,
-}: {
-  message: Message;
-  isArabic: boolean;
-}) {
-  const start = message.role === 'nura' ? message.text.indexOf('**') : -1;
-  const end = start >= 0 ? message.text.indexOf('**', start + 2) : -1;
-  const textStyle = [
-    styles.messageText,
-    message.role === 'you' && styles.userMessageText,
-    isArabic && styles.rtlText,
-  ];
+const SOURCE_LABEL: Record<Source, string> = {
+  saved_records: 'Based on your saved records',
+  education_library: 'General health information',
+  language_model: 'AI-generated general information. May contain mistakes',
+  safety_escalation: 'Safety message',
+  intro: '',
+};
 
-  if (start < 0 || end < 0) {
-    return <Text style={textStyle}>{message.text}</Text>;
-  }
+const SUGGESTIONS = {
+  adult: [
+    'What is my next step?',
+    'How does sleep affect brain health?',
+    'Why does hearing matter for the brain?',
+    'What questions should I ask my doctor?',
+  ],
+  child: [
+    'What is our next step?',
+    'How can I support my child’s speech?',
+    'How much screen time is OK for toddlers?',
+    'What happens after I submit an observation?',
+  ],
+};
 
+/** Renders **bold** segments (the "one next best action") as bold text. */
+function RichText({ text, inverse, rtl }: { text: string; inverse?: boolean; rtl?: boolean }) {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
   return (
-    <Text style={textStyle}>
-      {message.text.slice(0, start)}
-      <Text style={styles.boldAction}>
-        {message.text.slice(start + 2, end)}
-      </Text>
-      {message.text.slice(end + 2)}
-    </Text>
+    <AppText
+      tone={inverse ? 'inverse' : 'default'}
+      style={rtl ? { writingDirection: 'rtl', textAlign: 'right' } : undefined}
+    >
+      {parts.map((part, index) =>
+        part.startsWith('**') && part.endsWith('**') ? (
+          <AppText key={index} variant="bodyStrong" tone={inverse ? 'inverse' : 'default'}>
+            {part.slice(2, -2)}
+          </AppText>
+        ) : (
+          part
+        )
+      )}
+    </AppText>
+  );
+}
+
+function TypingIndicator() {
+  return (
+    <View
+      style={[styles.bubble, styles.nuraBubble, styles.typing]}
+      accessibilityLiveRegion="polite"
+      accessibilityLabel="Nura is writing a reply"
+    >
+      <ActivityIndicator size="small" color={palette.primary} />
+      <AppText variant="caption" tone="muted">
+        Nura is writing…
+      </AppText>
+    </View>
   );
 }
 
 export default function NuraAssistantScreen() {
+  const { user, profileComplete } = useAuth();
+  const scale = useTextScale();
   const [isArabic, setIsArabic] = useState(false);
-  const [isChild, setIsChild] = useState(false);
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      id: 'welcome',
-      role: 'nura',
-      text: "Hello, I'm Nura. I can explain your saved prevention steps, help you think through a barrier, and suggest questions for your care team. I do not diagnose or book appointments.",
-    },
-  ]);
+  const [isChild, setIsChild] = useState(user?.role === 'parent');
+  const [contextError, setContextError] = useState('');
+  const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
-  const [nextAction, setNextAction] = useState('');
-  const [error, setError] = useState('');
   const scrollRef = useRef<ScrollView>(null);
 
   useEffect(() => {
@@ -77,230 +118,343 @@ export default function NuraAssistantScreen() {
         const child = data.person_type === 'child';
         setIsArabic(arabic);
         setIsChild(child);
-        setNextAction(data.next_best_action?.detail || '');
-        setMessages((items) =>
-          items.length === 1 && items[0].id === 'welcome'
-            ? [
-                {
-                  ...items[0],
-                  text: arabic
-                    ? child
-                      ? 'مرحباً، أنا نورة. أشرح سجل نمو طفلك وخطوات المتابعة المسجلة، وأساعدك في الاستعداد لزيارة الطفل الوقائية. لا أقدم تشخيصاً.'
-                      : 'مرحباً، أنا نورة. أشرح نتائجك وخطوات الوقاية المسجلة وأساعدك على التفكير في العوائق وتجهيز أسئلة لفريق الرعاية. لا أقدم تشخيصاً.'
-                    : child
-                      ? "Hello, I'm Nura. I can explain your child's saved developmental records and follow-up steps, and help you prepare for a Well-Child Visit. I do not diagnose."
-                      : "Hello, I'm Nura. I can explain your saved results and prevention steps, help you think through a barrier, and suggest questions for your care team. I do not diagnose.",
-                },
-              ]
-            : items
-        );
+        setMessages([
+          {
+            id: 'welcome',
+            role: 'nura',
+            source: 'intro',
+            text: arabic
+              ? 'مرحباً، أنا نورة، مساعدة VitaBridge للتثقيف الصحي. أستطيع شرح سجلاتك المحفوظة وتقديم معلومات عامة عن صحة الدماغ والنمو. لا أقدم تشخيصاً ولا أتخذ قرارات طبية.'
+              : child
+                ? "Hello, I'm Nura, VitaBridge's health-education assistant. I can explain your child's saved records and next steps, and answer general questions about development. I don't diagnose or make clinical decisions."
+                : "Hello, I'm Nura, VitaBridge's health-education assistant. I can explain your saved records and next steps, and answer general questions about brain health. I don't diagnose or make clinical decisions.",
+          },
+        ]);
       })
-      .catch((requestError: unknown) => {
-        console.error('Unable to load Nura context:', requestError);
-        setError('Sign in with an adult or parent account and complete the health profile to use Nura.');
-      });
+      .catch((error) => setContextError(errorMessage(error)));
   }, []);
 
-  const send = async (message = input) => {
-    const text = message.trim();
+  const scrollToEnd = () =>
+    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 50);
+
+  const send = async (raw = input, retryOf?: string) => {
+    const text = raw.trim();
     if (!text || sending) return;
-
     setInput('');
-    setError('');
-    setMessages((items) => [
-      ...items,
-      { id: `you-${Date.now()}`, role: 'you', text },
-    ]);
+    setMessages((items) => {
+      let kept = items;
+      if (retryOf) {
+        // Drop the failed reply and the unanswered copy of the question.
+        const at = items.findIndex((item) => item.id === retryOf);
+        kept = items.filter(
+          (item, index) =>
+            item.id !== retryOf && !(index === at - 1 && item.role === 'you')
+        );
+      }
+      return [...kept, { id: `you-${Date.now()}`, role: 'you', text }];
+    });
     setSending(true);
-
+    scrollToEnd();
     try {
       const { data } = await agentChat(text);
       setMessages((items) => [
         ...items,
         {
-          id: `nura-${Date.now()}`,
+          id: `nura-${data.reply_id ?? Date.now()}`,
           role: 'nura',
           text: data.reply,
+          source: data.source,
+          replyId: data.reply_id,
+          urgent: data.urgent_human_support,
         },
       ]);
-    } catch (requestError: unknown) {
-      console.error('Nura message failed:', requestError);
-      const detail = axios.isAxiosError<{ detail?: unknown }>(requestError)
-        ? requestError.response?.data?.detail
-        : undefined;
-      setError(
-        typeof detail === 'string'
-          ? detail
-          : 'Nura could not respond. Please try again.'
-      );
+    } catch (error) {
+      setMessages((items) => [
+        ...items,
+        {
+          id: `error-${Date.now()}`,
+          role: 'nura',
+          text: `${errorMessage(error)}`,
+          failed: true,
+        },
+      ]);
+      // Keep the question so it can be resent.
+      setInput(text);
     } finally {
       setSending(false);
-      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 0);
+      scrollToEnd();
     }
   };
 
-  const quickPrompts = isChild
-    ? isArabic
-      ? ['اشرح سجل نمو طفلي', 'ما خطوتنا التالية؟', 'ما الزيارة الوقائية المستحقة؟', 'كيف أتابع التطور؟']
-      : ["Explain my child's screening", 'What is our next step?', 'Which Well-Child Visit is due?', 'How can I support development?']
-    : isArabic
-      ? ['اشرح نتيجتي', 'ما خطوتي التالية؟', 'اشرح فحص الإدراك', 'فاتني موعد متابعة']
-      : ['Explain my result', 'What is my next step?', 'Explain cognitive screening', 'I missed a follow-up'];
+  const rate = async (message: Message, rating: 'helpful' | 'not_helpful') => {
+    if (!message.replyId) return;
+    setMessages((items) =>
+      items.map((item) => (item.id === message.id ? { ...item, feedback: rating } : item))
+    );
+    try {
+      await sendNuraFeedback({ reply_id: message.replyId, rating });
+    } catch {
+      setMessages((items) =>
+        items.map((item) => (item.id === message.id ? { ...item, feedback: undefined } : item))
+      );
+    }
+  };
+
+  const suggestions = isChild ? SUGGESTIONS.child : SUGGESTIONS.adult;
+  const onlyWelcome = messages.length <= 1;
 
   return (
-    <Screen>
+    <SafeAreaView style={styles.safe}>
+      <ScreenHeader
+        title="Nura AI"
+        subtitle="Health education assistant · not a doctor"
+        fallbackHref={homeFor(user?.role, profileComplete ?? true)}
+      />
       <KeyboardAvoidingView
-        style={styles.container}
+        style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <View style={styles.header}>
-          <Pressable onPress={() => router.back()} style={styles.backButton}>
-            <MaterialCommunityIcons name="arrow-left" size={23} color={COLORS.text} />
-          </Pressable>
-          <View style={styles.nuraIcon}>
-            <MaterialCommunityIcons name="brain" size={24} color="#FFFFFF" />
-          </View>
-          <View style={styles.headerText}>
-            <Text style={styles.title}>Nura</Text>
-            <Text style={styles.subtitle}>
-              {isArabic ? 'دليلك للوقاية' : 'Your prevention guide'}
-            </Text>
-          </View>
-        </View>
-
-        {nextAction ? (
-          <View style={styles.nextAction}>
-            <Text style={styles.nextActionLabel}>
-              {isArabic
-                ? isChild ? 'الخطوة التالية' : 'خطوتك التالية'
-                : isChild ? 'YOUR CHILD’S NEXT STEP' : 'YOUR NEXT STEP'}
-            </Text>
-            <Text style={[styles.nextActionText, isArabic && styles.rtlText]}>
-              {nextAction}
-            </Text>
-          </View>
-        ) : null}
-
         <ScrollView
           ref={scrollRef}
-          contentContainerStyle={styles.messages}
-          onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
+          style={styles.flex}
+          contentContainerStyle={styles.scroll}
+          keyboardShouldPersistTaps="handled"
         >
-          {messages.map((message) => (
-            <View
-              key={message.id}
+          <View style={styles.column}>
+            <Banner tone="info">
+              Nura can be wrong and does not replace a healthcare professional.
+              In an emergency, call your local emergency number. This
+              conversation is not saved after you leave this screen.
+            </Banner>
+
+            {contextError ? (
+              <Banner tone="warning" title="Nura is not available yet">
+                {contextError}
+              </Banner>
+            ) : null}
+
+            {messages.map((message) => (
+              <View
+                key={message.id}
+                style={message.role === 'you' ? styles.rowYou : styles.rowNura}
+              >
+                {message.role === 'nura' && message.urgent ? (
+                  <Banner tone="danger" title="Please get help now">
+                    {message.text}
+                  </Banner>
+                ) : (
+                  <View
+                    style={[
+                      styles.bubble,
+                      message.role === 'you' ? styles.youBubble : styles.nuraBubble,
+                      message.failed && styles.failedBubble,
+                    ]}
+                    accessible
+                    accessibilityLabel={`${message.role === 'you' ? 'You' : 'Nura'}: ${message.text}`}
+                  >
+                    <RichText text={message.text} inverse={message.role === 'you'} rtl={isArabic} />
+                  </View>
+                )}
+
+                {message.role === 'nura' && message.source && SOURCE_LABEL[message.source] ? (
+                  <AppText variant="caption" tone="muted" style={styles.meta}>
+                    {SOURCE_LABEL[message.source]}
+                  </AppText>
+                ) : null}
+
+                {message.failed ? (
+                  <Pressable
+                    onPress={() => send(input, message.id)}
+                    accessibilityRole="button"
+                    style={styles.retry}
+                  >
+                    <MaterialCommunityIcons name="refresh" size={18} color={palette.primary} />
+                    <AppText variant="label" tone="primary">
+                      Try again
+                    </AppText>
+                  </Pressable>
+                ) : null}
+
+                {message.replyId && !message.urgent ? (
+                  <View style={styles.feedback}>
+                    <AppText variant="caption" tone="muted">
+                      {message.feedback ? 'Thanks for your feedback' : 'Was this helpful?'}
+                    </AppText>
+                    {(['helpful', 'not_helpful'] as const).map((rating) => (
+                      <Pressable
+                        key={rating}
+                        onPress={() => rate(message, rating)}
+                        disabled={Boolean(message.feedback)}
+                        accessibilityRole="button"
+                        accessibilityLabel={rating === 'helpful' ? 'Helpful' : 'Not helpful'}
+                        accessibilityState={{ selected: message.feedback === rating }}
+                        style={[
+                          styles.feedbackButton,
+                          message.feedback === rating && styles.feedbackOn,
+                        ]}
+                      >
+                        <MaterialCommunityIcons
+                          name={rating === 'helpful' ? 'thumb-up-outline' : 'thumb-down-outline'}
+                          size={18}
+                          color={message.feedback === rating ? palette.textOnPrimary : palette.primary}
+                        />
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : null}
+              </View>
+            ))}
+
+            {sending ? <TypingIndicator /> : null}
+
+            {onlyWelcome && !contextError ? (
+              <View style={styles.suggestions}>
+                <AppText variant="label" tone="muted">
+                  Try asking
+                </AppText>
+                {suggestions.map((suggestion) => (
+                  <Pressable
+                    key={suggestion}
+                    onPress={() => send(suggestion)}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}
+                  >
+                    <MaterialCommunityIcons name="message-question-outline" size={18} color={palette.primary} />
+                    <AppText variant="label" tone="primary" style={styles.flex}>
+                      {suggestion}
+                    </AppText>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+          </View>
+        </ScrollView>
+
+        <View style={styles.composer}>
+          <View style={styles.composerRow}>
+            <TextInput
+              value={input}
+              onChangeText={setInput}
+              placeholder={isArabic ? 'اكتب سؤالك…' : 'Ask Nura a question…'}
+              placeholderTextColor={palette.textMuted}
+              accessibilityLabel="Message to Nura"
+              multiline
+              maxLength={1000}
+              editable={!contextError}
               style={[
-                styles.message,
-                message.role === 'you' ? styles.userMessage : styles.nuraMessage,
+                styles.input,
+                { fontSize: 17 * scale },
+                isArabic && { textAlign: 'right', writingDirection: 'rtl' },
+              ]}
+            />
+            <Pressable
+              onPress={() => send()}
+              disabled={!input.trim() || sending || Boolean(contextError)}
+              accessibilityRole="button"
+              accessibilityLabel="Send message"
+              accessibilityState={{ disabled: !input.trim() || sending }}
+              style={[
+                styles.send,
+                (!input.trim() || sending) && styles.sendDisabled,
               ]}
             >
-              <Text style={[styles.messageRole, isArabic && styles.rtlText]}>
-                {message.role === 'you'
-                  ? isArabic
-                    ? 'أنت'
-                    : 'You'
-                  : isArabic
-                    ? 'نورة'
-                    : 'Nura'}
-              </Text>
-              <NuraMessageText message={message} isArabic={isArabic} />
-            </View>
-          ))}
-          {sending ? (
-            <View style={styles.typing}>
-              <ActivityIndicator size="small" color={COLORS.teal} />
-              <Text style={styles.typingText}>
-                {isArabic ? 'نورة تجهز الرد...' : 'Nura is preparing a response...'}
-              </Text>
-            </View>
-          ) : null}
-        </ScrollView>
-
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.quickPrompts}
-        >
-          {quickPrompts.map((prompt) => (
-            <Pressable
-              key={prompt}
-              onPress={() => send(prompt)}
-              style={styles.prompt}
-              disabled={sending}
-            >
-              <Text style={styles.promptText}>{prompt}</Text>
+              <MaterialCommunityIcons name="send" size={22} color={palette.textOnPrimary} />
             </Pressable>
-          ))}
-        </ScrollView>
-
-        {error ? (
-          <Text style={styles.error} accessibilityRole="alert">
-            {error}
-          </Text>
-        ) : null}
-
-        <View style={styles.inputRow}>
-          <TextInput
-            value={input}
-            onChangeText={setInput}
-            placeholder={isArabic ? 'اكتب سؤالك لنورة' : 'Ask Nura a question'}
-            placeholderTextColor={COLORS.muted}
-            style={styles.input}
-            multiline
-            maxLength={1000}
-            accessibilityLabel="Message Nura"
-            textAlign={isArabic ? 'right' : 'left'}
-          />
-          <Pressable
-            onPress={() => send()}
-            disabled={sending || !input.trim()}
-            style={[styles.sendButton, (!input.trim() || sending) && styles.disabled]}
-            accessibilityRole="button"
-            accessibilityLabel="Send message"
-          >
-            <MaterialCommunityIcons name="send" size={20} color="#FFFFFF" />
-          </Pressable>
+          </View>
         </View>
-
-        <Text style={styles.disclaimer}>
-          {isArabic
-            ? 'نورة دليل وليست مختصة صحية. تستخدم الردود بياناتك المحفوظة ولا تُرسل إلى خدمة ذكاء اصطناعي خارجية. للحالات العاجلة، اتصل بمختص صحي أو بخدمات الطوارئ المحلية.'
-            : 'Nura is a guide, not a clinician. Responses use your saved app data and are not sent to an external AI service. For urgent concerns, contact a healthcare professional or local emergency service.'}
-        </Text>
       </KeyboardAvoidingView>
-    </Screen>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  backButton: { width: 35, height: 42, justifyContent: 'center' },
-  nuraIcon: { width: 40, height: 40, borderRadius: 13, backgroundColor: COLORS.teal, alignItems: 'center', justifyContent: 'center', marginHorizontal: 10 },
-  headerText: { flex: 1 },
-  title: { color: COLORS.text, fontSize: 18, fontWeight: '900' },
-  subtitle: { color: COLORS.muted, fontSize: 11, marginTop: 2 },
-  nextAction: { backgroundColor: '#E7F4F2', padding: 13, margin: 14, borderRadius: 12 },
-  nextActionLabel: { color: COLORS.teal, fontSize: 9, fontWeight: '900', letterSpacing: 0.9 },
-  nextActionText: { color: COLORS.text, fontSize: 12, lineHeight: 18, fontWeight: '700', marginTop: 4 },
-  messages: { padding: 14, gap: 11 },
-  message: { maxWidth: '88%', padding: 13, borderRadius: 15 },
-  nuraMessage: { alignSelf: 'flex-start', backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderTopLeftRadius: 4 },
-  userMessage: { alignSelf: 'flex-end', backgroundColor: COLORS.teal, borderTopRightRadius: 4 },
-  messageRole: { color: COLORS.teal, fontSize: 10, fontWeight: '900', marginBottom: 5 },
-  rtlText: { textAlign: 'right', writingDirection: 'rtl' },
-  messageText: { color: COLORS.text, fontSize: 13, lineHeight: 20 },
-  boldAction: { color: COLORS.text, fontWeight: '900' },
-  userMessageText: { color: '#FFFFFF' },
-  typing: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10 },
-  typingText: { color: COLORS.muted, fontSize: 11 },
-  quickPrompts: { gap: 8, paddingHorizontal: 14, paddingVertical: 9 },
-  prompt: { borderWidth: 1, borderColor: COLORS.border, borderRadius: 16, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: COLORS.surface },
-  promptText: { color: COLORS.teal, fontSize: 11, fontWeight: '700' },
-  error: { color: COLORS.danger, paddingHorizontal: 14, paddingBottom: 8, fontSize: 12 },
-  inputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 9, paddingHorizontal: 14, paddingTop: 9, borderTopWidth: 1, borderTopColor: COLORS.border },
-  input: { flex: 1, minHeight: 44, maxHeight: 110, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, color: COLORS.text, fontSize: 13 },
-  sendButton: { width: 43, height: 43, borderRadius: 14, backgroundColor: COLORS.teal, alignItems: 'center', justifyContent: 'center' },
-  disabled: { opacity: 0.45 },
-  disclaimer: { color: COLORS.muted, fontSize: 10, lineHeight: 15, paddingHorizontal: 15, paddingTop: 8, paddingBottom: 10, textAlign: 'center' },
+  safe: { flex: 1, backgroundColor: palette.background },
+  flex: { flex: 1 },
+  scroll: { padding: spacing.lg, paddingBottom: spacing.xl },
+  column: { width: '100%', maxWidth: CONTENT_MAX_WIDTH, alignSelf: 'center', gap: spacing.md },
+  rowYou: { alignItems: 'flex-end', gap: 4 },
+  rowNura: { alignItems: 'flex-start', gap: 4 },
+  bubble: {
+    maxWidth: '88%',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.lg,
+  },
+  youBubble: { backgroundColor: palette.primary, borderBottomRightRadius: radius.sm },
+  nuraBubble: {
+    backgroundColor: palette.surface,
+    borderWidth: 1,
+    borderColor: palette.border,
+    borderBottomLeftRadius: radius.sm,
+  },
+  failedBubble: { borderColor: palette.danger, backgroundColor: palette.dangerSoft },
+  typing: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, alignSelf: 'flex-start' },
+  meta: { paddingHorizontal: spacing.xs },
+  retry: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 44,
+    paddingHorizontal: spacing.xs,
+  },
+  feedback: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  feedbackButton: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: palette.border,
+    backgroundColor: palette.surface,
+  },
+  feedbackOn: { backgroundColor: palette.primary, borderColor: palette.primary },
+  suggestions: { gap: spacing.xs },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    minHeight: TOUCH_TARGET,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: 1.5,
+    borderColor: palette.mint,
+    backgroundColor: palette.primarySoft,
+  },
+  chipPressed: { backgroundColor: palette.mint },
+  composer: {
+    borderTopWidth: 1,
+    borderTopColor: palette.border,
+    backgroundColor: palette.surface,
+    padding: spacing.sm,
+  },
+  composerRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: spacing.xs,
+    width: '100%',
+    maxWidth: CONTENT_MAX_WIDTH,
+    alignSelf: 'center',
+  },
+  input: {
+    flex: 1,
+    minHeight: TOUCH_TARGET,
+    maxHeight: 140,
+    borderWidth: 1.5,
+    borderColor: palette.borderStrong,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    color: palette.text,
+    backgroundColor: palette.surface,
+  },
+  send: {
+    width: TOUCH_TARGET,
+    height: TOUCH_TARGET,
+    borderRadius: radius.pill,
+    backgroundColor: palette.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sendDisabled: { opacity: 0.45 },
 });

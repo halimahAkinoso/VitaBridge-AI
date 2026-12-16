@@ -1,5 +1,5 @@
 
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -15,6 +15,19 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Screen } from '../../components/Screen';
 import { COLORS } from '../../src/theme';
 import { getCurrentUser, childScreen } from '../../src/api';
+import { useAuth } from '../../src/auth/AuthContext';
+import { draftKey, useDraft } from '../../src/lib/drafts';
+import { formatDateTime } from '../../src/lib/format';
+import { Banner, Button as UIButton } from '../../src/ui';
+
+type ChildDraft = {
+  answers: Record<string, Answer>;
+  observations: string;
+  currentDomain: number;
+  reviewMode: boolean;
+  ageMonths: number | null;
+  submissionId: string | null;
+};
 
 type ChildProfile = {
   id?: number;
@@ -155,6 +168,46 @@ export default function ChildScreening() {
   const submissionIdRef = useRef<string | null>(null);
   const submissionInProgressRef = useRef(false);
 
+  // Save and resume: unfinished answers are kept securely on this device
+  // and restored on request. They are sent only when the parent submits.
+  const { user } = useAuth();
+  const [submitted, setSubmitted] = useState(false);
+  const [resumeHandled, setResumeHandled] = useState(false);
+  const draftValue = useMemo<ChildDraft>(
+    () => ({
+      answers,
+      observations,
+      currentDomain,
+      reviewMode,
+      ageMonths,
+      submissionId: submissionIdRef.current,
+    }),
+    [answers, observations, currentDomain, reviewMode, ageMonths]
+  );
+  const draft = useDraft<ChildDraft>(
+    user ? draftKey(user.id, 'child-observation') : null,
+    draftValue,
+    !submitted && Object.keys(answers).length + observations.length > 0
+  );
+  const canResume =
+    !resumeHandled &&
+    !submitted &&
+    draft.ready &&
+    !!draft.restored &&
+    Object.keys(draft.restored.value.answers ?? {}).length > 0 &&
+    Object.keys(answers).length === 0 &&
+    // Questions depend on age; an old draft from a different age is not reused.
+    draft.restored.value.ageMonths === ageMonths;
+  const resumeDraft = () => {
+    const value = draft.restored!.value;
+    setAnswers(value.answers);
+    setObservations(value.observations ?? '');
+    setCurrentDomain(value.currentDomain ?? 0);
+    setReviewMode(Boolean(value.reviewMode));
+    submissionIdRef.current = value.submissionId ?? null;
+    setResumeHandled(true);
+  };
+
   const loadProfile = useCallback(async () => {
     try {
       setLoading(true);
@@ -254,8 +307,8 @@ export default function ChildScreening() {
         notes: observations.trim(),
       });
 
-      console.log('Screening submission response:', response.data);
-
+      setSubmitted(true);
+      await draft.discard();
       setSubmitError(false);
       setSubmitMessage(
         'Your responses have been saved successfully. You can return to your dashboard.'
@@ -394,6 +447,31 @@ export default function ChildScreening() {
           Share your observations about your child's everyday development.
           Choose the response that best reflects what you have observed.
         </Text>
+
+        {canResume ? (
+          <View style={{ marginBottom: 16 }}>
+            <Banner
+              tone="info"
+              title="Continue where you left off?"
+              action={
+                <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                  <UIButton label="Continue" fullWidth={false} onPress={resumeDraft} />
+                  <UIButton
+                    label="Start again"
+                    variant="ghost"
+                    fullWidth={false}
+                    onPress={() => {
+                      draft.discard();
+                      setResumeHandled(true);
+                    }}
+                  />
+                </View>
+              }
+            >
+              {`You have unsaved answers from ${formatDateTime(draft.restored!.savedAt)}. They are stored only on this device.`}
+            </Banner>
+          </View>
+        ) : null}
 
         <View style={styles.progressCard}>
           <View style={styles.progressHeader}>
@@ -872,7 +950,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
   },
   selectedOption: {
-    backgroundColor: '#E8F4F2',
+    backgroundColor: '#E3F2EE',
     borderColor: COLORS.teal,
   },
   radio: {
@@ -930,7 +1008,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#E8F4F2',
+    backgroundColor: '#E3F2EE',
     borderRadius: 12,
     paddingHorizontal: 18,
     marginTop: 10,
@@ -960,10 +1038,10 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   submitFeedbackError: {
-    backgroundColor: '#FCE8E8',
+    backgroundColor: '#FCE8E6',
   },
   submitFeedbackSuccess: {
-    backgroundColor: '#E8F4F2',
+    backgroundColor: '#E3F2EE',
   },
   submitFeedbackText: {
     flex: 1,
@@ -980,7 +1058,7 @@ const styles = StyleSheet.create({
   notice: {
     flexDirection: 'row',
     gap: 10,
-    backgroundColor: '#E8F4F2',
+    backgroundColor: '#E3F2EE',
     borderRadius: 13,
     padding: 14,
     marginVertical: 10,

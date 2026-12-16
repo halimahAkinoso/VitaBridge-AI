@@ -13,6 +13,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Screen } from '../../components/Screen';
 import { COLORS } from '../../src/theme';
 import { getCurrentUser } from '../../src/api';
+import { DashboardTopBar } from '../../src/features/DashboardTopBar';
 
 type ChildProfileData = {
   name?: string;
@@ -95,20 +96,8 @@ export default function ParentDashboard() {
 
   return (
     <Screen>
-      <View style={styles.header}>
-        <View style={styles.logo}>
-          <MaterialCommunityIcons
-            name="brain"
-            size={30}
-            color="#FFFFFF"
-          />
-        </View>
-
-        <Text style={styles.brand}>VitaBridge</Text>
-
-        <Text style={styles.tagline}>
-          PROTECTING BRAIN HEALTH EARLIER
-        </Text>
+      <View style={{ marginBottom: 16 }}>
+        <DashboardTopBar subtitle="Child development" />
       </View>
 
       <Text style={styles.greeting}>Parent Dashboard</Text>
@@ -461,7 +450,7 @@ const styles = StyleSheet.create({
     marginTop: 12,
     paddingVertical: 7,
     paddingHorizontal: 12,
-    backgroundColor: '#E4F4F1',
+    backgroundColor: '#E3F2EE',
     borderRadius: 8,
   },
 

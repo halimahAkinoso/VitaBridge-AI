@@ -19,6 +19,7 @@ import {
   getPreventionOverview,
 } from '../../src/api';
 import { useAuth } from '../../src/auth/AuthContext';
+import { DashboardTopBar } from '../../src/features/DashboardTopBar';
 
 type Profile = {
   name?: string;
@@ -248,18 +249,8 @@ export default function AdultDashboard() {
           />
         }
       >
-        {/* Header */}
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.brand}>VitaBridge</Text>
-            <Text style={styles.tagline}>
-              Protecting Brain Health Earlier
-            </Text>
-          </View>
-
-          <View style={styles.logo}>
-            <Text style={styles.logoIcon}>🧠</Text>
-          </View>
+        <View style={{ marginBottom: 16 }}>
+          <DashboardTopBar subtitle="Adult brain health" />
         </View>
 
         {/* Welcome */}
@@ -581,7 +572,7 @@ const styles = StyleSheet.create({
   },
 
   welcomeLabel: {
-    color: '#D5E9EF',
+    color: '#E6F0F8',
     fontSize: 10,
     fontWeight: '800',
     letterSpacing: 1.2,
@@ -596,7 +587,7 @@ const styles = StyleSheet.create({
   },
 
   welcomeDescription: {
-    color: '#EAF4F6',
+    color: '#E6F0F8',
     fontSize: 13,
     lineHeight: 21,
   },
@@ -624,7 +615,7 @@ const styles = StyleSheet.create({
     ...SHADOW,
   },
   nextActionCard: {
-    backgroundColor: '#E8F4F2',
+    backgroundColor: '#E3F2EE',
     borderRadius: 16,
     padding: 17,
     marginBottom: 14,
@@ -679,7 +670,7 @@ const styles = StyleSheet.create({
     width: 43,
     height: 43,
     borderRadius: 13,
-    backgroundColor: '#FFF5E7',
+    backgroundColor: '#FFF2D9',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 11,
@@ -730,7 +721,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 16,
     borderRadius: 9,
-    backgroundColor: '#E7F4F2',
+    backgroundColor: '#E3F2EE',
   },
 
   editButtonText: {
@@ -770,7 +761,7 @@ const styles = StyleSheet.create({
     width: 43,
     height: 43,
     borderRadius: 12,
-    backgroundColor: '#E7F4F2',
+    backgroundColor: '#E3F2EE',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
@@ -829,7 +820,7 @@ const styles = StyleSheet.create({
   },
 
   noticeCard: {
-    backgroundColor: '#E7F4F2',
+    backgroundColor: '#E3F2EE',
     borderRadius: 14,
     padding: 16,
     marginTop: 12,
@@ -849,7 +840,7 @@ const styles = StyleSheet.create({
   },
 
   errorCard: {
-    backgroundColor: '#FCECEC',
+    backgroundColor: '#FCE8E6',
     borderRadius: 12,
     padding: 14,
     marginTop: 15,

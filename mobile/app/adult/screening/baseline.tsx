@@ -1068,7 +1068,7 @@ const styles = StyleSheet.create({
 
   conditionOptionSelected: {
     borderColor: COLORS.teal,
-    backgroundColor: '#EAF5F3',
+    backgroundColor: '#E3F2EE',
   },
 
   checkbox: {
@@ -1112,7 +1112,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 11,
-    backgroundColor: '#E8F1F5',
+    backgroundColor: '#E6F0F8',
     padding: 16,
     borderRadius: 13,
     marginBottom: 20,
@@ -1165,12 +1165,12 @@ const styles = StyleSheet.create({
   },
 
   feedbackSuccess: {
-    backgroundColor: '#E8F5EF',
+    backgroundColor: '#E3F2EE',
     borderColor: '#A8D8BE',
   },
 
   feedbackError: {
-    backgroundColor: '#FCECEC',
+    backgroundColor: '#FCE8E6',
     borderColor: '#E8B8B8',
   },
 
@@ -1181,7 +1181,7 @@ const styles = StyleSheet.create({
   },
 
   feedbackSuccessText: {
-    color: '#25755F',
+    color: '#1E6B47',
   },
 
   feedbackErrorText: {
