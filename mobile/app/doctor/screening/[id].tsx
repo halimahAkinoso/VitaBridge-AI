@@ -184,6 +184,16 @@ export default function ScreeningReview() {
             ))}
           </Card>
         )}
+        <Button
+          label="Refer to another clinic"
+          variant="secondary"
+          icon="swap-horizontal"
+          onPress={() =>
+            router.push(
+              `/doctor/refer?personId=${person.id}&name=${encodeURIComponent(person.name)}`
+            )
+          }
+        />
       </Section>
 
       {screening.clinician_reviewed ? (

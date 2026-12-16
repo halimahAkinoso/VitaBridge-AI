@@ -22,6 +22,19 @@ const BANNER: Record<BannerTone, { fg: string; bg: string; icon: IconName }> = {
 };
 
 /** Inline message: info, success, warning or error. Announced politely. */
+/**
+ * True for text-only children, including interpolated JSX text such as
+ * {`Hello ${name}`} siblings, which React passes as an array. Text must be
+ * wrapped in a Text component on native or the screen crashes.
+ */
+function isPlainText(children: ReactNode): boolean {
+  const parts = React.Children.toArray(children);
+  return (
+    parts.length > 0 &&
+    parts.every((part) => typeof part === 'string' || typeof part === 'number')
+  );
+}
+
 export function Banner({
   tone = 'info',
   title,
@@ -47,7 +60,7 @@ export function Banner({
             {title}
           </AppText>
         ) : null}
-        {typeof children === 'string' ? (
+        {isPlainText(children) ? (
           <AppText variant="caption" style={{ color: palette.text }}>
             {children}
           </AppText>

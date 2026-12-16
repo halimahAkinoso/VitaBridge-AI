@@ -470,6 +470,14 @@ export default function AdultDashboard() {
         </View>
 
         <ActionCard
+          icon="🏥"
+          title="Clinics"
+          description="See which clinics can view your records, accept a clinic's request or enter a clinic code."
+          buttonText="Manage Clinics"
+          onPress={() => navigate('/clinics')}
+        />
+
+        <ActionCard
           icon="🧭"
           title="Family Health Passport"
           description="See recorded care, available next steps, and follow-up for profiles linked to your account."

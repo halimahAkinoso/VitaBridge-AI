@@ -64,11 +64,17 @@ export default function AdminDashboard() {
               description="Only administrators can create professional accounts"
               onPress={() => router.push('/admin/create-doctor')}
             />
+          </Section>
+
+          <Section
+            title="Clinics"
+            description="Create clinics and choose which professionals belong to each. Administrators do not see patient records."
+          >
             <ActionCard
-              icon="clipboard-list-outline"
-              title="Review queue"
-              description="Administrators can also review submissions"
-              onPress={() => router.push('/doctor/queue')}
+              icon="hospital-building"
+              title="Manage clinics and members"
+              description="Professionals see only patients linked to their clinics"
+              onPress={() => router.push('/admin/clinics')}
             />
           </Section>
 

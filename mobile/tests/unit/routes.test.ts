@@ -42,7 +42,17 @@ test('roles cannot open other roles\' areas', () => {
 });
 
 test('permitted roles are allowed', () => {
-  assert.deepEqual(guardRoute('doctor', { isLoading: false, role: 'admin' }), { action: 'allow' });
+  // Platform administrators manage clinics but do not open patient records.
+  assert.deepEqual(guardRoute('doctor', { isLoading: false, role: 'admin' }), {
+    action: 'redirect',
+    to: '/admin/dashboard',
+  });
+  assert.deepEqual(guardRoute('clinics', { isLoading: false, role: 'parent' }), { action: 'allow' });
+  assert.deepEqual(guardRoute('clinics', { isLoading: false, role: 'adult' }), { action: 'allow' });
+  assert.deepEqual(guardRoute('clinics', { isLoading: false, role: 'doctor' }), {
+    action: 'redirect',
+    to: '/doctor/dashboard',
+  });
   assert.deepEqual(guardRoute('ai-assistant', { isLoading: false, role: 'parent' }), { action: 'allow' });
   assert.deepEqual(guardRoute('settings', { isLoading: false, role: 'doctor' }), { action: 'allow' });
 });

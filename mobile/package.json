@@ -8,7 +8,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test:unit": "tsc -p tsconfig.unit.json && node --test .unit-build/tests/unit/validation.test.js .unit-build/tests/unit/errors.test.js .unit-build/tests/unit/routes.test.js",
+    "test:unit": "tsc -p tsconfig.unit.json && node --test .unit-build/tests/unit/validation.test.js .unit-build/tests/unit/errors.test.js .unit-build/tests/unit/routes.test.js .unit-build/tests/unit/format.test.js",
     "test": "npm run typecheck && npm run test:unit"
   },
   "dependencies": {

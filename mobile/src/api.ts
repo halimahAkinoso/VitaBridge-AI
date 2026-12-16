@@ -119,8 +119,8 @@ export const adultScreen = (payload: Record<string, unknown>) =>
 export const childScreen = (payload: Record<string, unknown>) =>
   api.post('/screening/child', payload);
 
-export const getScreeningHistory = () =>
-  api.get('/screening/history');
+export const getScreeningHistory = (childId?: number | null) =>
+  api.get('/screening/history', { params: childId ? { child_id: childId } : {} });
 
 export const getScreeningInstruments = () =>
   api.get('/screening/instruments');
@@ -237,11 +237,11 @@ export const saveAdultBaseline = (
 // AI ASSISTANT
 // --------------------------------------
 
-export const agentChat = (message: string) =>
-  api.post('/agent/chat', { message });
+export const agentChat = (message: string, personId?: number | null) =>
+  api.post('/agent/chat', personId ? { message, person_id: personId } : { message });
 
-export const getNuraContext = () =>
-  api.get('/agent/nura-context');
+export const getNuraContext = (personId?: number | null) =>
+  api.get('/agent/nura-context', { params: personId ? { person_id: personId } : {} });
 
 export const getPreventionOverview = () =>
   api.get('/agent/overview');
@@ -378,3 +378,250 @@ export const getReviewQueue = (params: {
   });
 
 export const getNotificationOutbox = () => api.get('/notifications/outbox');
+
+// --------------------------------------
+// CHILDREN (guardian accounts)
+// --------------------------------------
+
+export type GuardianVerification =
+  | { status: 'SELF_DECLARED' }
+  | {
+      status: 'VERIFIED_BY_CLINIC';
+      clinic_name: string;
+      method: string;
+      verified_at: string;
+    };
+
+export type ChildProfile = {
+  id: number;
+  name: string;
+  date_of_birth: string | null;
+  sex: string | null;
+  profile_type: 'child';
+  guardian_name?: string | null;
+  relationship?: string | null;
+  phone?: string | null;
+  guardian_verification: GuardianVerification | null;
+  active_clinic_count: number;
+};
+
+export const getChildren = () =>
+  api.get<{ count: number; children: ChildProfile[] }>('/users/children');
+
+export const addChild = (payload: Record<string, unknown>) =>
+  api.post('/users/children', payload);
+
+export const getProfile = (childId?: number | null) =>
+  api.get('/users/profile', { params: childId ? { child_id: childId } : {} });
+
+// --------------------------------------
+// CLINICS: patient and guardian side
+// --------------------------------------
+
+export type ClinicLink = {
+  link_id: number;
+  clinic_id: number;
+  clinic_name: string;
+  clinic_location: string | null;
+  status: 'ACTIVE' | 'ENDED';
+  source: string;
+  since: string | null;
+  ended_at: string | null;
+};
+
+export type ClinicReferralSummary = {
+  id: number;
+  person_id: number;
+  person_name: string | null;
+  profile_type: 'adult' | 'child' | null;
+  age: string | null;
+  from_clinic_id: number;
+  from_clinic_name: string | null;
+  to_clinic_id: number;
+  to_clinic_name: string | null;
+  reason?: string;
+  specialty: string | null;
+  status: 'PENDING' | 'ACCEPTED' | 'DECLINED';
+  created_at: string | null;
+  decided_at: string | null;
+};
+
+export type MyClinicsOverview = {
+  profiles: Array<{
+    id: number;
+    name: string;
+    profile_type: 'adult' | 'child';
+    guardian_verification: GuardianVerification | null;
+    clinics: ClinicLink[];
+  }>;
+  requests: Array<{
+    id: number;
+    clinic_name: string;
+    clinic_location: string | null;
+    profile_type: 'adult' | 'child' | null;
+    expires_at: string | null;
+  }>;
+  referrals: ClinicReferralSummary[];
+};
+
+export const getMyClinics = () => api.get<MyClinicsOverview>('/clinics/mine/overview');
+
+export const redeemClinicCode = (payload: {
+  code: string;
+  person_id?: number;
+  consent: boolean;
+}) =>
+  api.post<{ status: 'CLAIMED' | 'CONNECTED'; clinic_name: string; person_id: number; person_name: string }>(
+    '/clinics/invitations/redeem',
+    payload
+  );
+
+export const acceptClinicRequest = (
+  invitationId: number,
+  payload: { person_id?: number; consent: boolean }
+) => api.post(`/clinics/invitations/${invitationId}/accept`, payload);
+
+export const declineClinicRequest = (invitationId: number) =>
+  api.post(`/clinics/invitations/${invitationId}/decline`);
+
+export const endClinicLink = (linkId: number) =>
+  api.post(`/clinics/links/${linkId}/end`);
+
+// --------------------------------------
+// CLINICS: professional and administrator side
+// --------------------------------------
+
+export type Clinic = {
+  id: number;
+  name: string;
+  location: string | null;
+  is_active: boolean;
+  my_role?: 'CLINICIAN' | 'CLINIC_ADMIN';
+  member_count?: number;
+};
+
+export type ClinicPatient = {
+  person_id: number;
+  name: string;
+  profile_type: 'adult' | 'child';
+  age: string | null;
+  linked_since: string | null;
+  source: string;
+  consent_basis: string;
+  claimed: boolean;
+  guardian_verification: GuardianVerification | null;
+};
+
+export type ClinicMember = {
+  user_id: number;
+  name: string;
+  email: string;
+  role: 'CLINICIAN' | 'CLINIC_ADMIN';
+  is_active: boolean;
+};
+
+export type ClinicInvitationSummary = {
+  id: number;
+  kind: 'CLAIM_PROFILE' | 'CONNECT';
+  profile_type: 'adult' | 'child' | null;
+  person_name: string | null;
+  addressed: boolean;
+  status: string;
+  created_at: string | null;
+  expires_at: string | null;
+};
+
+export const getClinics = () => api.get<{ clinics: Clinic[] }>('/clinics');
+
+export const getClinicDirectory = () =>
+  api.get<{ clinics: Clinic[] }>('/clinics/directory');
+
+export const createClinic = (payload: { name: string; location?: string }) =>
+  api.post<Clinic>('/clinics', payload);
+
+export const updateClinic = (
+  clinicId: number,
+  payload: { name?: string; location?: string; is_active?: boolean }
+) => api.patch<Clinic>(`/clinics/${clinicId}`, payload);
+
+export const getClinicMembers = (clinicId: number) =>
+  api.get<{ members: ClinicMember[] }>(`/clinics/${clinicId}/members`);
+
+export const addClinicMember = (
+  clinicId: number,
+  payload: { email: string; role: 'CLINICIAN' | 'CLINIC_ADMIN' }
+) => api.post(`/clinics/${clinicId}/members`, payload);
+
+export const updateClinicMember = (
+  clinicId: number,
+  userId: number,
+  payload: { role?: 'CLINICIAN' | 'CLINIC_ADMIN'; is_active?: boolean }
+) => api.patch(`/clinics/${clinicId}/members/${userId}`, payload);
+
+export const getClinicPatients = (clinicId: number, q?: string) =>
+  api.get<{ count: number; patients: ClinicPatient[] }>(`/clinics/${clinicId}/patients`, {
+    params: q ? { q } : {},
+  });
+
+export const registerClinicPatient = (clinicId: number, payload: Record<string, unknown>) =>
+  api.post<{
+    person_id: number;
+    name: string;
+    profile_type: 'adult' | 'child';
+    claim_code: string;
+    claim_code_expires_at: string;
+    message: string;
+  }>(`/clinics/${clinicId}/patients`, payload);
+
+export const reissueClaimCode = (clinicId: number, personId: number) =>
+  api.post<{ claim_code: string; claim_code_expires_at: string }>(
+    `/clinics/${clinicId}/patients/${personId}/claim-code`
+  );
+
+export const verifyGuardian = (
+  clinicId: number,
+  personId: number,
+  payload: { method: 'IN_PERSON_ID_CHECK' | 'DOCUMENT_REVIEW'; confirmed: boolean }
+) => api.post(`/clinics/${clinicId}/patients/${personId}/guardian-verification`, payload);
+
+export const endClinicPatient = (clinicId: number, personId: number) =>
+  api.post(`/clinics/${clinicId}/patients/${personId}/end`);
+
+export const createClinicInvitation = (
+  clinicId: number,
+  payload: { profile_type: 'adult' | 'child'; email?: string }
+) =>
+  api.post<{ id: number; code: string; expires_at: string; message: string }>(
+    `/clinics/${clinicId}/invitations`,
+    payload
+  );
+
+export const getClinicInvitations = (clinicId: number) =>
+  api.get<{ invitations: ClinicInvitationSummary[] }>(`/clinics/${clinicId}/invitations`);
+
+export const revokeClinicInvitation = (clinicId: number, invitationId: number) =>
+  api.post(`/clinics/${clinicId}/invitations/${invitationId}/revoke`);
+
+export const createClinicReferral = (
+  clinicId: number,
+  payload: {
+    person_id: number;
+    to_clinic_id: number;
+    reason: string;
+    specialty?: string;
+    consent_attested: boolean;
+  }
+) => api.post<ClinicReferralSummary>(`/clinics/${clinicId}/referrals`, payload);
+
+export const getClinicReferrals = (
+  direction: 'incoming' | 'outgoing',
+  status: 'pending' | 'all' = 'pending'
+) =>
+  api.get<{ count: number; referrals: ClinicReferralSummary[] }>('/clinics/referrals/list', {
+    params: { direction, status },
+  });
+
+export const decideClinicReferral = (referralId: number, accept: boolean) =>
+  api.post<ClinicReferralSummary>(
+    `/clinics/referrals/${referralId}/${accept ? 'accept' : 'decline'}`
+  );

@@ -61,6 +61,15 @@ export const STATUS: Record<string, StatusDef> = {
   IN_PROGRESS: { label: 'In progress', tone: 'info', icon: 'progress-clock' },
   CANCELLED: { label: 'Cancelled', tone: 'neutral', icon: 'close-circle-outline' },
   NOT_ASSESSED: { label: 'Not assessed', tone: 'neutral', icon: 'minus-circle-outline' },
+  // Clinic connections, codes and referrals between clinics
+  ACTIVE: { label: 'Active', tone: 'success', icon: 'link-variant' },
+  ENDED: { label: 'Ended', tone: 'neutral', icon: 'link-variant-off' },
+  ACCEPTED: { label: 'Accepted', tone: 'success', icon: 'check-circle-outline' },
+  DECLINED: { label: 'Declined', tone: 'neutral', icon: 'close-circle-outline' },
+  REVOKED: { label: 'Cancelled', tone: 'neutral', icon: 'cancel' },
+  EXPIRED: { label: 'Expired', tone: 'neutral', icon: 'timer-sand-complete' },
+  VERIFIED_BY_CLINIC: { label: 'Guardian verified', tone: 'success', icon: 'shield-check' },
+  SELF_DECLARED: { label: 'Guardian self-declared', tone: 'neutral', icon: 'account-check-outline' },
 };
 
 export function statusFor(code: string | null | undefined): StatusDef {

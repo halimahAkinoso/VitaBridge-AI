@@ -10,12 +10,16 @@ import {
   Pressable,
   ActivityIndicator,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 
 import { Screen } from '../../components/Screen';
 import { COLORS } from '../../src/theme';
-import { getCurrentUser, saveProfile } from '../../src/api';
+import { addChild, getCurrentUser, getProfile, saveProfile } from '../../src/api';
+import { useAuth } from '../../src/auth/AuthContext';
+import { useSelectedChildStore } from '../../src/features/children';
+import { Banner, Button } from '../../src/ui';
 
 type ChildProfileData = {
   profile_type?: string;
@@ -103,6 +107,15 @@ function calculateAgeInMonths(dateString: string): number {
 }
 
 export default function ChildProfile() {
+  // ?mode=add adds another child; ?childId=N edits that child; neither edits
+  // the first child (or creates it for a new guardian).
+  const params = useLocalSearchParams<{ mode?: string; childId?: string }>();
+  const adding = params.mode === 'add';
+  const childId = params.childId ? Number(params.childId) : null;
+  const queryClient = useQueryClient();
+  const { user, refreshProfileStatus } = useAuth();
+  const selectChild = useSelectedChildStore((state) => state.select);
+
   const [childName, setChildName] = useState('');
   const [dateOfBirth, setDateOfBirth] = useState('');
   const [sex, setSex] = useState<'Male' | 'Female' | ''>('');
@@ -120,18 +133,23 @@ export default function ChildProfile() {
     let mounted = true;
 
     const loadExistingProfile = async () => {
+      if (adding) {
+        setProfileLoading(false);
+        return;
+      }
       try {
-        const response = await getCurrentUser();
+        let profile: ChildProfileData | null = null;
+        if (childId) {
+          profile = (await getProfile(childId)).data ?? null;
+        } else {
+          const response = await getCurrentUser();
+          profile =
+            response.data?.profile_complete === true ? response.data?.profile || null : null;
+        }
 
         if (!mounted) return;
 
-        const profile: ChildProfileData | null =
-          response.data?.profile || null;
-
-        if (
-          response.data?.profile_complete === true &&
-          profile?.profile_type === 'child'
-        ) {
+        if (profile?.profile_type === 'child') {
           setChildName(profile.name || '');
           setDateOfBirth(profile.date_of_birth || '');
           setSex(profile.sex || '');
@@ -166,7 +184,7 @@ export default function ChildProfile() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [adding, childId]);
 
   // Save new profile or update existing profile.
   const handleSubmit = async () => {
@@ -239,9 +257,14 @@ export default function ChildProfile() {
         consent: true,
       };
 
-      const response = await saveProfile(payload);
+      const response = adding
+        ? await addChild(payload)
+        : await saveProfile(childId ? { ...payload, child_id: childId } : payload);
 
-      console.log('Child profile save response:', response.data);
+      const savedId: number | undefined = response.data?.profile?.id;
+      if (savedId && (adding || !isEditing)) selectChild(savedId);
+      await queryClient.invalidateQueries({ queryKey: ['children', user?.id] });
+      if (!isEditing) await refreshProfileStatus();
 
       showMessage(
         isEditing ? 'Profile updated' : 'Profile saved',
@@ -312,7 +335,9 @@ export default function ChildProfile() {
         </Pressable>
 
         <View>
-          <Text style={styles.headerTitle}>Child Profile</Text>
+          <Text style={styles.headerTitle}>
+            {adding ? 'Add another child' : 'Child Profile'}
+          </Text>
           <Text style={styles.headerSubtitle}>
             Protecting brain health earlier
           </Text>
@@ -348,6 +373,26 @@ export default function ChildProfile() {
         </View>
       ) : (
         <>
+          {!isEditing && !adding ? (
+            <View style={{ marginBottom: 16 }}>
+              <Banner
+                tone="info"
+                title="Did a clinic register your child?"
+                action={
+                  <Button
+                    label="Enter a clinic code"
+                    variant="secondary"
+                    icon="ticket-confirmation-outline"
+                    onPress={() => router.push('/clinics')}
+                  />
+                }
+              >
+                Use the code the clinic gave you instead of filling this in, so the
+                profile they created is linked to your account.
+              </Banner>
+            </View>
+          ) : null}
+
           {isEditing && (
             <View style={styles.editNotice}>
               <MaterialCommunityIcons

@@ -7,12 +7,13 @@ import {
   ScrollView,
   ActivityIndicator,
 } from 'react-native';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 import { Screen } from '../../components/Screen';
 import { COLORS } from '../../src/theme';
 import { getScreeningHistory } from '../../src/api';
+import { useChildren } from '../../src/features/children';
 
 type ScreeningRecord = {
   id: number;
@@ -87,12 +88,16 @@ export default function ChildScreeningHistory() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [expandedId, setExpandedId] = useState<number | null>(null);
+  // Guardians: the child in the URL, else the child chosen on the dashboard.
+  const params = useLocalSearchParams<{ childId?: string }>();
+  const { selected } = useChildren();
+  const childId = params.childId ? Number(params.childId) : selected?.id ?? null;
 
   const loadHistory = useCallback(async () => {
     try {
       setLoading(true);
       setError('');
-      const response = await getScreeningHistory();
+      const response = await getScreeningHistory(childId);
       setData(response.data);
     } catch (err: any) {
       console.error('Screening history error:', err?.response?.data || err);
@@ -105,7 +110,7 @@ export default function ChildScreeningHistory() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [childId]);
 
   useFocusEffect(
     useCallback(() => {

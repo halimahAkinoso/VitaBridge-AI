@@ -37,14 +37,22 @@
   clinician-entered `REFER` decision creates a referral record.
 - A family passport aggregates only profiles already linked to the account.
 
+- Multi-clinic access: `clinics`, `clinic_memberships` (CLINICIAN or
+  CLINIC_ADMIN), and `patient_clinic_links` (many-to-many, with source and
+  consent basis). Every professional endpoint filters through
+  `app/services/access.py`; out-of-scope records return 404. Clinic codes
+  (`clinic_invitations`) are stored as SHA-256 hashes. `clinic_referrals`
+  grant access only when the receiving clinic accepts. Guardians may hold
+  several child profiles; `guardian_verifications` records in-person checks.
+
 ## Not yet integrated
 
 - Approved cognitive screening instruments and administration materials.
 - Laboratory, genomic, wearable, and external clinical-record systems.
 - Appointment availability, booking, push delivery, or automated follow-up
   scheduling.
-- Cross-account household linking, facility-level access rules, and a
-  production consent service (the audit log exists; consent is opt-in flags).
+- Shared guardianship (two guardian accounts for one child) and a production
+  consent service (consent is recorded per clinic link and as opt-in flags).
 - Password recovery (needs an approved email provider).
 - Database migrations (tables are created with `create_all`; new tables only).
 - Background scheduling for proactive checks and follow-up reminders; the

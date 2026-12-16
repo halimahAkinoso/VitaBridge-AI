@@ -70,6 +70,8 @@ cd mobile  && npm test                   # TypeScript check + 18 logic unit test
 ## Key behaviours
 
 - **Roles:** `parent`, `adult`, `doctor`, `admin`. The backend enforces every permission. The app's route guard keeps each role in its own area.
+- **Clinics:** a multi-clinic platform. Professionals belong to one or more clinics (as clinician or clinic administrator) and see only patients linked to those clinics. Patients link to clinics many-to-many in four ways: clinic registration, clinician registration (both with a one-time claim code), invitation, or a referral the receiving clinic accepts. Patients and guardians can end any link. Platform administrators manage clinics and staff but do not see records.
+- **Children:** a guardian account can hold several child profiles, each linked to its own clinics. A clinic can record that it verified the guardian in person.
 - **Sessions:** 1 hour. An expired session returns the user to sign-in with an explanation. Repeated failed sign-ins are throttled.
 - **Save and resume:** unfinished child observations and hearing & vision answers stay on the device in secure storage until submitted. They are cleared on sign-out.
 - **Audit trail:** reviews, referrals, status changes, record views and account creation are logged with who and when. Note text is never copied into the log.

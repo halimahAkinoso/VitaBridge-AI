@@ -16,6 +16,7 @@ import { router } from 'expo-router';
 import { Screen } from '../../components/Screen';
 import { COLORS, SHADOW } from '../../src/theme';
 import { getAdultProfile, saveAdultProfile } from '../../src/api';
+import { Banner, Button } from '../../src/ui';
 
 type AdultProfile = {
   name: string;
@@ -139,6 +140,7 @@ export default function AdultProfileScreen() {
   const [loadError, setLoadError] = useState('');
   const [formError, setFormError] = useState('');
   const [requiresSignIn, setRequiresSignIn] = useState(false);
+  const [hasSavedProfile, setHasSavedProfile] = useState(false);
 
   useEffect(() => {
     loadProfile();
@@ -152,6 +154,7 @@ export default function AdultProfileScreen() {
       const response = await getAdultProfile();
       const data = response.data?.profile;
 
+      setHasSavedProfile(Boolean(data));
       if (data) {
         setProfile({
           name: data.name || '',
@@ -333,6 +336,26 @@ export default function AdultProfileScreen() {
               your personalised preventive brain health screening.
             </Text>
           </View>
+
+          {!hasSavedProfile && !loadError ? (
+            <View style={{ marginBottom: 16 }}>
+              <Banner
+                tone="info"
+                title="Did a clinic register you?"
+                action={
+                  <Button
+                    label="Enter a clinic code"
+                    variant="secondary"
+                    icon="ticket-confirmation-outline"
+                    onPress={() => router.push('/clinics')}
+                  />
+                }
+              >
+                Use the code the clinic gave you instead of filling this in, so the
+                profile they created is linked to your account.
+              </Banner>
+            </View>
+          ) : null}
 
           {loadError ? (
             <View style={styles.errorBox}>

@@ -1,491 +1,145 @@
-
-import React, { useCallback, useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  Pressable,
-  ActivityIndicator,
-} from 'react-native';
+import React, { useCallback } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
 
-import { Screen } from '../../components/Screen';
-import { COLORS } from '../../src/theme';
-import { getCurrentUser } from '../../src/api';
+import {
+  ActionCard,
+  AppText,
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  Page,
+  Section,
+  spacing,
+} from '../../src/ui';
 import { DashboardTopBar } from '../../src/features/DashboardTopBar';
-
-type ChildProfileData = {
-  name?: string;
-  date_of_birth?: string;
-  sex?: string;
-  guardian_name?: string;
-  relationship?: string;
-  phone?: string;
-};
+import {
+  ChildSwitcher,
+  GuardianStatus,
+  childAgeLabel,
+  useChildren,
+} from '../../src/features/children';
+import { errorMessage } from '../../src/lib/errors';
 
 export default function ParentDashboard() {
-  const [child, setChild] = useState<ChildProfileData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [profileError, setProfileError] = useState('');
-
-  const loadChildProfile = useCallback(async () => {
-    try {
-      setLoading(true);
-      setProfileError('');
-
-      const response = await getCurrentUser();
-      const profile = response.data?.profile;
-
-      if (
-        response.data?.profile_complete === true &&
-        profile &&
-        profile.profile_type === 'child'
-      ) {
-        setChild(profile);
-      } else {
-        setChild(null);
-        setProfileError(
-          'Child profile information is not available.'
-        );
-      }
-    } catch (error: any) {
-      console.error(
-        'Unable to load child profile:',
-        error?.response?.data || error
-      );
-
-      setProfileError(
-        'Unable to load your child profile. Please try again.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const { children, selected, select, isLoading, isError, error, refetch } =
+    useChildren();
 
   useFocusEffect(
     useCallback(() => {
-      loadChildProfile();
-    }, [loadChildProfile])
+      refetch();
+    }, [refetch])
   );
 
-  const openChildProfile = () => {
-    router.push('/child/profile');
-  };
+  const childQuery = selected ? `?childId=${selected.id}` : '';
 
-  // UPDATED: Open instrument selection before starting screening
-  const openDevelopmentTracking = () => {
-    router.push('/screening/instruments');
-  };
+  let body: React.ReactNode;
+  if (isLoading) {
+    body = <LoadingState label="Loading your children's profiles…" />;
+  } else if (isError) {
+    body = <ErrorState message={errorMessage(error)} onRetry={() => refetch()} />;
+  } else if (!selected) {
+    body = (
+      <EmptyState
+        icon="baby-face-outline"
+        title="Add your child's profile"
+        message="Create a profile to start recording development observations."
+        action={
+          <Button label="Add a child" icon="plus" onPress={() => router.push('/child/profile')} />
+        }
+      />
+    );
+  } else {
+    const age = childAgeLabel(selected);
+    body = (
+      <>
+        <Section
+          title={children.length > 1 ? 'Your children' : 'Your child'}
+          description={
+            children.length > 1 ? 'Choose a child. Everything below is for that child.' : undefined
+          }
+        >
+          <ChildSwitcher children={children} selectedId={selected.id} onSelect={select} />
+          <Card>
+            <AppText variant="heading">{selected.name}</AppText>
+            {age ? <AppText tone="muted">{age}</AppText> : null}
+            <View style={styles.meta}>
+              <GuardianStatus child={selected} />
+              <AppText variant="caption" tone="muted">
+                {selected.active_clinic_count === 0
+                  ? 'Not linked to a clinic'
+                  : selected.active_clinic_count === 1
+                    ? 'Linked to 1 clinic'
+                    : `Linked to ${selected.active_clinic_count} clinics`}
+              </AppText>
+            </View>
+            <View style={styles.row}>
+              <Button
+                label="Edit profile"
+                variant="secondary"
+                icon="pencil-outline"
+                onPress={() => router.push(`/child/profile${childQuery}`)}
+              />
+              <Button
+                label="Add another child"
+                variant="ghost"
+                icon="plus"
+                onPress={() => router.push('/child/profile?mode=add')}
+              />
+            </View>
+          </Card>
+        </Section>
 
-  const openScreeningHistory = () => {
-    router.push('/screening/history');
-  };
+        <Section title={`For ${selected.name}`}>
+          <ActionCard
+            icon="clipboard-edit-outline"
+            title="Record a development observation"
+            description="Answer age-appropriate questions. Your answers are saved as you go."
+            onPress={() => router.push('/screening/instruments')}
+          />
+          <ActionCard
+            icon="clipboard-text-clock-outline"
+            title="Observation history"
+            description="Saved observations and whether a professional has reviewed them."
+            onPress={() => router.push(`/screening/history${childQuery}`)}
+          />
+          <ActionCard
+            icon="chat-processing-outline"
+            title="Ask Nura"
+            description="Questions about saved records and what to discuss with your care team."
+            onPress={() => router.push('/ai-assistant')}
+          />
+        </Section>
 
-  const formatDate = (date?: string) => {
-    if (!date) return 'Not available';
-
-    const parsedDate = new Date(`${date}T00:00:00`);
-
-    if (Number.isNaN(parsedDate.getTime())) {
-      return date;
-    }
-
-    return parsedDate.toLocaleDateString();
-  };
+        <Section title="Family and care">
+          <ActionCard
+            icon="hospital-building"
+            title="Clinics"
+            description="See which clinics can view each child's records, accept requests or enter a clinic code."
+            onPress={() => router.push('/clinics')}
+          />
+          <ActionCard
+            icon="passport"
+            title="Family health passport"
+            description="Preventive care and follow-up for every profile on your account."
+            onPress={() => router.push('/passport')}
+          />
+        </Section>
+      </>
+    );
+  }
 
   return (
-    <Screen>
-      <View style={{ marginBottom: 16 }}>
-        <DashboardTopBar subtitle="Child development" />
-      </View>
-
-      <Text style={styles.greeting}>Parent Dashboard</Text>
-
-      <Text style={styles.description}>
-        Welcome. Follow your child's early development and
-        wellbeing journey with VitaBridge.
-      </Text>
-
-      {/* CHILD PROFILE CARD */}
-      <Pressable
-        style={({ pressed }) => [
-          styles.card,
-          pressed && styles.pressedCard,
-        ]}
-        onPress={openChildProfile}
-        accessibilityRole="button"
-        accessibilityLabel="Open child profile"
-      >
-        <View style={styles.cardHeader}>
-          <MaterialCommunityIcons
-            name="baby-face-outline"
-            size={35}
-            color={COLORS.teal}
-          />
-
-          <MaterialCommunityIcons
-            name="chevron-right"
-            size={27}
-            color={COLORS.muted}
-          />
-        </View>
-
-        <Text style={styles.cardTitle}>Child Profile</Text>
-
-        {loading ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator color={COLORS.teal} />
-            <Text style={styles.cardText}>
-              Loading child profile...
-            </Text>
-          </View>
-        ) : child ? (
-          <View style={styles.profileDetails}>
-            <Text style={styles.childName}>
-              {child.name || 'Child profile'}
-            </Text>
-
-            <Text style={styles.cardText}>
-              Date of birth: {formatDate(child.date_of_birth)}
-            </Text>
-
-            <Text style={styles.cardText}>
-              Sex: {child.sex || 'Not available'}
-            </Text>
-
-            <Text style={styles.cardAction}>
-              View or update profile
-            </Text>
-          </View>
-        ) : (
-          <>
-            <Text style={styles.cardText}>
-              {profileError || 'Your child profile is not available.'}
-            </Text>
-
-            <Pressable
-              onPress={loadChildProfile}
-              style={styles.retryButton}
-            >
-              <Text style={styles.retryText}>Try again</Text>
-            </Pressable>
-          </>
-        )}
-      </Pressable>
-
-      {/* DEVELOPMENT TRACKING / INSTRUMENT SELECTION */}
-      <Pressable
-        style={({ pressed }) => [
-          styles.card,
-          pressed && styles.pressedCard,
-        ]}
-        onPress={openDevelopmentTracking}
-        accessibilityRole="button"
-        accessibilityLabel="Open child developmental screening instruments"
-      >
-        <View style={styles.cardHeader}>
-          <MaterialCommunityIcons
-            name="chart-line"
-            size={35}
-            color={COLORS.teal}
-          />
-
-          <MaterialCommunityIcons
-            name="chevron-right"
-            size={27}
-            color={COLORS.muted}
-          />
-        </View>
-
-        <Text style={styles.cardTitle}>
-          Development Tracking
-        </Text>
-
-        <Text style={styles.cardText}>
-          Explore available developmental screening instruments,
-          age-appropriate milestones and your child's progress.
-        </Text>
-
-        <Text style={styles.cardAction}>
-          Select Screening Instrument →
-        </Text>
-      </Pressable>
-
-      {/* SCREENING HISTORY CARD */}
-      <Pressable
-        style={({ pressed }) => [
-          styles.card,
-          pressed && styles.pressedCard,
-        ]}
-        onPress={openScreeningHistory}
-        accessibilityRole="button"
-        accessibilityLabel="Open child screening history"
-      >
-        <View style={styles.cardHeader}>
-          <MaterialCommunityIcons
-            name="clipboard-text-clock-outline"
-            size={35}
-            color={COLORS.teal}
-          />
-
-          <MaterialCommunityIcons
-            name="chevron-right"
-            size={27}
-            color={COLORS.muted}
-          />
-        </View>
-
-        <Text style={styles.cardTitle}>
-          Screening History
-        </Text>
-
-        <Text style={styles.cardText}>
-          View previously saved screening sessions, dates,
-          developmental screening information and review status.
-        </Text>
-
-        <Text style={styles.cardAction}>
-          View Screening Records
-        </Text>
-      </Pressable>
-
-      <Pressable
-        style={({ pressed }) => [
-          styles.card,
-          pressed && styles.pressedCard,
-        ]}
-        onPress={() => router.push('/ai-assistant')}
-        accessibilityRole="button"
-        accessibilityLabel="Open Nura prevention guide"
-      >
-        <View style={styles.cardHeader}>
-          <MaterialCommunityIcons
-            name="brain"
-            size={35}
-            color={COLORS.teal}
-          />
-
-          <MaterialCommunityIcons
-            name="chevron-right"
-            size={27}
-            color={COLORS.muted}
-          />
-        </View>
-
-        <Text style={styles.cardTitle}>Nura Prevention Guide</Text>
-        <Text style={styles.cardText}>
-          Ask about saved developmental records, the next Well-Child Visit
-          and questions to discuss with your care team.
-        </Text>
-        <Text style={styles.cardAction}>Ask Nura</Text>
-      </Pressable>
-
-      <Pressable
-        style={({ pressed }) => [
-          styles.card,
-          pressed && styles.pressedCard,
-        ]}
-        onPress={() => router.push('/passport')}
-        accessibilityRole="button"
-        accessibilityLabel="Open family health passport"
-      >
-        <View style={styles.cardHeader}>
-          <MaterialCommunityIcons
-            name="passport"
-            size={35}
-            color={COLORS.teal}
-          />
-
-          <MaterialCommunityIcons
-            name="chevron-right"
-            size={27}
-            color={COLORS.muted}
-          />
-        </View>
-
-        <Text style={styles.cardTitle}>Family Health Passport</Text>
-        <Text style={styles.cardText}>
-          Review recorded preventive care and follow-up for profiles linked to your account.
-        </Text>
-        <Text style={styles.cardAction}>View Family Passport</Text>
-      </Pressable>
-
-      {/* REFRESH PROFILE */}
-      <Pressable
-        style={styles.refreshButton}
-        onPress={loadChildProfile}
-        disabled={loading}
-      >
-        <MaterialCommunityIcons
-          name="refresh"
-          size={19}
-          color={COLORS.teal}
-        />
-
-        <Text style={styles.refreshText}>
-          Refresh Dashboard
-        </Text>
-      </Pressable>
-
-      {/* RETURN TO WELCOME */}
-      <Pressable
-        style={styles.button}
-        onPress={() => router.replace('/welcome')}
-      >
-        <Text style={styles.buttonText}>
-          Return to Welcome
-        </Text>
-      </Pressable>
-    </Screen>
+    <Page>
+      <DashboardTopBar subtitle="Child development" />
+      {body}
+    </Page>
   );
 }
 
 const styles = StyleSheet.create({
-  header: {
-    alignItems: 'center',
-    marginTop: 15,
-    marginBottom: 35,
-  },
-
-  logo: {
-    width: 65,
-    height: 65,
-    borderRadius: 20,
-    backgroundColor: COLORS.teal,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 10,
-  },
-
-  brand: {
-    fontSize: 26,
-    fontWeight: '800',
-    color: COLORS.text,
-  },
-
-  tagline: {
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1,
-    color: COLORS.teal,
-    marginTop: 6,
-  },
-
-  greeting: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: COLORS.text,
-  },
-
-  description: {
-    fontSize: 14,
-    lineHeight: 22,
-    color: COLORS.muted,
-    marginTop: 8,
-    marginBottom: 24,
-  },
-
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 18,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    marginBottom: 16,
-  },
-
-  pressedCard: {
-    opacity: 0.75,
-    borderColor: COLORS.teal,
-  },
-
-  cardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-
-  cardTitle: {
-    fontSize: 19,
-    fontWeight: '800',
-    color: COLORS.text,
-    marginTop: 15,
-  },
-
-  cardText: {
-    fontSize: 13,
-    lineHeight: 21,
-    color: COLORS.muted,
-    marginTop: 7,
-  },
-
-  profileDetails: {
-    marginTop: 5,
-  },
-
-  childName: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: COLORS.teal,
-    marginTop: 5,
-  },
-
-  cardAction: {
-    color: COLORS.teal,
-    fontWeight: '800',
-    fontSize: 14,
-    marginTop: 14,
-  },
-
-  loadingContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginTop: 12,
-  },
-
-  retryButton: {
-    alignSelf: 'flex-start',
-    marginTop: 12,
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-    backgroundColor: '#E3F2EE',
-    borderRadius: 8,
-  },
-
-  retryText: {
-    color: COLORS.teal,
-    fontWeight: '700',
-  },
-
-  refreshButton: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 8,
-    padding: 12,
-    marginBottom: 8,
-  },
-
-  refreshText: {
-    color: COLORS.teal,
-    fontWeight: '700',
-    fontSize: 14,
-  },
-
-  button: {
-    backgroundColor: COLORS.teal,
-    padding: 17,
-    borderRadius: 13,
-    alignItems: 'center',
-    marginTop: 12,
-    marginBottom: 20,
-  },
-
-  buttonText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 15,
-  },
+  meta: { gap: spacing.xs, marginTop: spacing.sm },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md },
 });

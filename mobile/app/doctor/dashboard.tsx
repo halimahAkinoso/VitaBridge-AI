@@ -3,7 +3,7 @@ import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 
-import { getDoctorDashboard } from '../../src/api';
+import { getClinicReferrals, getClinics, getDoctorDashboard } from '../../src/api';
 import { DashboardTopBar } from '../../src/features/DashboardTopBar';
 import { errorMessage } from '../../src/lib/errors';
 import { auditActionLabel, formatDateTime } from '../../src/lib/format';
@@ -60,7 +60,16 @@ export default function DoctorDashboard() {
     queryKey: ['doctor-dashboard'],
     queryFn: async () => (await getDoctorDashboard()).data,
   });
+  const clinics = useQuery({
+    queryKey: ['clinics'],
+    queryFn: async () => (await getClinics()).data.clinics,
+  });
+  const incoming = useQuery({
+    queryKey: ['clinic-referrals', 'incoming', 'pending'],
+    queryFn: async () => (await getClinicReferrals('incoming')).data.count,
+  });
   const stats: Stats | undefined = query.data?.stats;
+  const clinicNames = (clinics.data ?? []).map((c) => c.name).join(', ');
   const activity: Activity[] = query.data?.recent_activity ?? [];
 
   return (
@@ -73,6 +82,15 @@ export default function DoctorDashboard() {
       >
         <View style={styles.column}>
           <DashboardTopBar subtitle="Professional review" />
+
+          {clinics.data && clinics.data.length === 0 ? (
+            <Banner tone="warning" title="You are not in a clinic yet">
+              You can see a patient's records only through a clinic you belong to. Ask your
+              clinic administrator or a platform administrator to add you.
+            </Banner>
+          ) : clinicNames ? (
+            <AppText tone="muted">Your clinics: {clinicNames}</AppText>
+          ) : null}
 
           {query.isLoading ? (
             <LoadingState label="Loading review overview…" />
@@ -117,6 +135,25 @@ export default function DoctorDashboard() {
                   title="Referrals"
                   description="Track and update referral status"
                   onPress={() => router.push('/screening/referrals')}
+                />
+              </Section>
+
+              <Section title="Clinics">
+                <ActionCard
+                  icon="hospital-building"
+                  title="Clinic patients"
+                  description="Register patients, invite existing ones, verify guardians and manage codes"
+                  onPress={() => router.push('/doctor/clinics')}
+                />
+                <ActionCard
+                  icon="swap-horizontal"
+                  title="Referrals between clinics"
+                  description={
+                    incoming.data
+                      ? `${incoming.data} incoming referral${incoming.data === 1 ? '' : 's'} waiting for a decision`
+                      : 'Refer patients to another clinic and respond to referrals'
+                  }
+                  onPress={() => router.push('/doctor/clinic-referrals')}
                 />
               </Section>
 

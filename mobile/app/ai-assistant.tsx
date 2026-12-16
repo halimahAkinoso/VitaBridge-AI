@@ -13,6 +13,7 @@ import {
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 import { agentChat, getNuraContext, sendNuraFeedback } from '../src/api';
+import { useChildren } from '../src/features/children';
 import { useAuth } from '../src/auth/AuthContext';
 import { homeFor } from '../src/auth/routes';
 import { errorMessage } from '../src/lib/errors';
@@ -110,9 +111,13 @@ export default function NuraAssistantScreen() {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
+  // Guardians: Nura talks about the child chosen on the dashboard.
+  const { selected: selectedChild } = useChildren();
+  const personId = user?.role === 'parent' ? selectedChild?.id ?? null : null;
 
   useEffect(() => {
-    getNuraContext()
+    if (user?.role === 'parent' && !personId) return;
+    getNuraContext(personId)
       .then(({ data }) => {
         const arabic = data.language === 'ar';
         const child = data.person_type === 'child';
@@ -126,13 +131,14 @@ export default function NuraAssistantScreen() {
             text: arabic
               ? 'مرحباً، أنا نورة، مساعدة VitaBridge للتثقيف الصحي. أستطيع شرح سجلاتك المحفوظة وتقديم معلومات عامة عن صحة الدماغ والنمو. لا أقدم تشخيصاً ولا أتخذ قرارات طبية.'
               : child
-                ? "Hello, I'm Nura, VitaBridge's health-education assistant. I can explain your child's saved records and next steps, and answer general questions about development. I don't diagnose or make clinical decisions."
+                ? `Hello, I'm Nura, VitaBridge's health-education assistant. I can explain ${selectedChild?.name ? `${selectedChild.name}'s` : "your child's"} saved records and next steps, and answer general questions about development. I don't diagnose or make clinical decisions.`
                 : "Hello, I'm Nura, VitaBridge's health-education assistant. I can explain your saved records and next steps, and answer general questions about brain health. I don't diagnose or make clinical decisions.",
           },
         ]);
       })
       .catch((error) => setContextError(errorMessage(error)));
-  }, []);
+    // Re-introduce Nura when the guardian switches child.
+  }, [personId]);
 
   const scrollToEnd = () =>
     setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 50);
@@ -156,7 +162,7 @@ export default function NuraAssistantScreen() {
     setSending(true);
     scrollToEnd();
     try {
-      const { data } = await agentChat(text);
+      const { data } = await agentChat(text, personId);
       setMessages((items) => [
         ...items,
         {

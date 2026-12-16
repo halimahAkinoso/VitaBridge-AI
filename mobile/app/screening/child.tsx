@@ -14,7 +14,8 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 import { Screen } from '../../components/Screen';
 import { COLORS } from '../../src/theme';
-import { getCurrentUser, childScreen } from '../../src/api';
+import { getProfile, childScreen } from '../../src/api';
+import { useChildren } from '../../src/features/children';
 import { useAuth } from '../../src/auth/AuthContext';
 import { draftKey, useDraft } from '../../src/lib/drafts';
 import { formatDateTime } from '../../src/lib/format';
@@ -171,6 +172,8 @@ export default function ChildScreening() {
   // Save and resume: unfinished answers are kept securely on this device
   // and restored on request. They are sent only when the parent submits.
   const { user } = useAuth();
+  const { selected: selectedChild } = useChildren();
+  const childId = selectedChild?.id ?? null;
   const [submitted, setSubmitted] = useState(false);
   const [resumeHandled, setResumeHandled] = useState(false);
   const draftValue = useMemo<ChildDraft>(
@@ -185,7 +188,8 @@ export default function ChildScreening() {
     [answers, observations, currentDomain, reviewMode, ageMonths]
   );
   const draft = useDraft<ChildDraft>(
-    user ? draftKey(user.id, 'child-observation') : null,
+    // One draft per child, so siblings' answers never mix.
+    user && childId ? draftKey(user.id, `child-observation-${childId}`) : null,
     draftValue,
     !submitted && Object.keys(answers).length + observations.length > 0
   );
@@ -213,13 +217,14 @@ export default function ChildScreening() {
       setLoading(true);
       setError('');
 
-      const response = await getCurrentUser();
-      const profile = response.data?.profile;
+      if (!childId) {
+        setError('No completed child profile was found.');
+        return;
+      }
+      const response = await getProfile(childId);
+      const profile = response.data;
 
-      if (
-        response.data?.profile_complete === true &&
-        profile?.profile_type === 'child'
-      ) {
+      if (profile?.profile_type === 'child') {
         setChild(profile);
         setAgeMonths(getAgeInMonths(profile.date_of_birth));
       } else {
@@ -235,7 +240,7 @@ export default function ChildScreening() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [childId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -297,6 +302,7 @@ export default function ChildScreening() {
 
     try {
       const response = await childScreen({
+        child_id: childId,
         age_months: ageMonths,
         milestones: {},
         growth: {},

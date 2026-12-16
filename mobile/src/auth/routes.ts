@@ -11,11 +11,14 @@ export const PUBLIC_SEGMENTS = new Set(['', 'welcome', 'onboarding', '(auth)', '
 export const SEGMENT_ROLES: Record<string, Role[]> = {
   adult: ['adult'],
   child: ['parent'],
-  screening: ['parent', 'adult', 'doctor', 'admin'],
+  screening: ['parent', 'adult', 'doctor'],
   'ai-assistant': ['adult', 'parent'],
   passport: ['adult', 'parent'],
+  clinics: ['adult', 'parent'],
   settings: ['adult', 'parent', 'doctor', 'admin', 'technician'],
-  doctor: ['doctor', 'admin'],
+  // Patient records: healthcare professionals only. Platform administrators
+  // manage clinics and staff but do not see records.
+  doctor: ['doctor'],
   admin: ['admin'],
 };
 
