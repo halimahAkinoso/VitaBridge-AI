@@ -1,792 +1,216 @@
-
 import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  Pressable,
-  StyleSheet,
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  ScrollView,
-  Platform,
-} from 'react-native';
-
+import { StyleSheet, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
-import { Screen } from '../../components/Screen';
-import { COLORS } from '../../src/theme';
 import { register } from '../../src/api';
+import { useAuth } from '../../src/auth/AuthContext';
+import { homeFor } from '../../src/auth/routes';
+import { errorMessage } from '../../src/lib/errors';
+import { passwordChecks } from '../../src/lib/validation';
+import {
+  AppText,
+  Banner,
+  Button,
+  Card,
+  ChoiceGroup,
+  Page,
+  ScreenHeader,
+  TextField,
+  palette,
+  spacing,
+} from '../../src/ui';
 
-type AccountType = 'adult' | 'parent';
+type AccountType = 'parent' | 'adult';
 
-export default function RegisterScreen() {
-  const { pathway } = useLocalSearchParams<{
-    pathway?: string;
-  }>();
+export default function Register() {
+  const params = useLocalSearchParams<{ role?: string; pathway?: string }>();
+  const initial: AccountType | undefined =
+    params.role === 'parent' || params.pathway === 'child'
+      ? 'parent'
+      : params.role === 'adult' || params.pathway === 'adult'
+        ? 'adult'
+        : undefined;
 
-  const initialAccount: AccountType =
-    pathway === 'child' ? 'parent' : 'adult';
-
+  const { signInWithToken } = useAuth();
+  const [accountType, setAccountType] = useState<AccountType | undefined>(initial);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [accountType, setAccountType] =
-    useState<AccountType>(initialAccount);
-
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] =
-    useState(false);
-
+  const [confirm, setConfirm] = useState('');
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [registered, setRegistered] = useState(false);
-  const [registeredName, setRegisteredName] = useState('');
-  const [errorMessage, setErrorMessage] = useState('');
 
-  const handleRegister = async () => {
-    setErrorMessage('');
+  const checks = passwordChecks(password);
 
-    if (
-      !name.trim() ||
-      !email.trim() ||
-      !password ||
-      !confirmPassword
-    ) {
-      setErrorMessage('Please complete all required fields.');
-      return;
+  const submit = async () => {
+    const next: Record<string, string> = {};
+    if (!accountType) next.accountType = 'Choose who this account is for.';
+    if (name.trim().length < 2) next.name = 'Enter your full name.';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      next.email = 'Enter a valid email address, for example name@example.com.';
     }
-
-    if (name.trim().length < 2) {
-      setErrorMessage('Please enter your full name.');
-      return;
+    if (!checks.every((check) => check.ok)) {
+      next.password = 'Your password does not meet all the requirements below.';
     }
+    if (confirm !== password) next.confirm = 'The passwords do not match.';
+    if (!acknowledged) next.ack = 'Please confirm you have read this.';
+    setErrors(next);
+    setFormError('');
+    if (Object.keys(next).length) return;
 
-    const normalizedEmail = email.trim().toLowerCase();
-    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-    if (!emailPattern.test(normalizedEmail)) {
-      setErrorMessage('Please enter a valid email address.');
-      return;
-    }
-
-    if (password.length < 12 || password.length > 128) {
-      setErrorMessage(
-        'Your password must contain between 12 and 128 characters.'
-      );
-      return;
-    }
-
-    if (password !== confirmPassword) {
-      setErrorMessage('Your passwords do not match.');
-      return;
-    }
-
+    setLoading(true);
     try {
-      setLoading(true);
-
       const response = await register({
         name: name.trim(),
-        email: normalizedEmail,
+        email: email.trim().toLowerCase(),
         password,
         role: accountType,
       });
-
-      const data = response.data;
-
-      if (data?.error) {
-        throw new Error(data.error);
+      const { token, user } = response.data ?? {};
+      if (!token || !user?.id) {
+        throw new Error('The server returned an incomplete response.');
       }
-
-      const token = data?.token;
-      const user = data?.user;
-
-      if (!token || !user?.email || !user?.role) {
-        throw new Error(
-          'The server returned an incomplete registration response.'
-        );
-      }
-
-      setRegisteredName(user.name || name.trim());
-
-      // Clear registration details.
-      setName('');
-      setEmail('');
-      setPassword('');
-      setConfirmPassword('');
-
-      // Display successful registration.
-      setRegistered(true);
-
-    } catch (error: any) {
-      const message =
-        error.response?.data?.detail ||
-        error.response?.data?.error ||
-        error.message ||
-        'Registration failed. Please try again.';
-
-      setErrorMessage(message);
-
+      await signInWithToken(token, user);
+      router.replace(homeFor(user.role, false) as never);
+    } catch (error) {
+      setFormError(errorMessage(error));
     } finally {
       setLoading(false);
     }
   };
 
-  // Continue to login after successful registration.
-  const continueToLogin = () => {
-    const selectedPathway =
-      pathway === 'child' || pathway === 'adult'
-        ? pathway
-        : accountType === 'parent'
-          ? 'child'
-          : 'adult';
-
-    router.replace({
-      pathname: '/(auth)/login',
-      params: { pathway: selectedPathway },
-    });
-  };
-
-  // SUCCESS SCREEN
-  if (registered) {
-    return (
-      <Screen>
-        <View style={styles.successContainer}>
-          <MaterialCommunityIcons
-            name="check-circle"
-            size={82}
-            color={COLORS.success}
-          />
-
-          <Text style={styles.successBrand}>
-            VitaBridge
-          </Text>
-
-          <Text style={styles.mission}>
-            PROTECTING BRAIN HEALTH EARLIER
-          </Text>
-
-          <Text style={styles.successTitle}>
-            Account Created Successfully!
-          </Text>
-
-          <Text style={styles.successSubtitle}>
-            Welcome, {registeredName}.
-          </Text>
-
-          <Text style={styles.successDescription}>
-            Your registration request was successfully
-            accepted by VitaBridge.
-          </Text>
-
-          <View style={styles.successInfo}>
-            <MaterialCommunityIcons
-              name="shield-check-outline"
-              size={27}
-              color={COLORS.teal}
-            />
-
-            <Text style={styles.successInfoText}>
-              Your registration details have been submitted.
-              Additional account verification and appropriate
-              consent steps are required before accessing
-              healthcare services.
-            </Text>
-          </View>
-
-          <Pressable
-            style={styles.button}
-            onPress={continueToLogin}
-            accessibilityRole="button"
-          >
-            <Text style={styles.buttonText}>
-              Continue to Sign In
-            </Text>
-
-            <MaterialCommunityIcons
-              name="arrow-right"
-              size={21}
-              color="#FFFFFF"
-            />
-          </Pressable>
-
-          <Pressable
-            onPress={() => router.replace('/welcome')}
-            style={styles.homeButton}
-          >
-            <Text style={styles.homeText}>
-              Return to Welcome
-            </Text>
-          </Pressable>
-        </View>
-      </Screen>
-    );
-  }
-
-  // REGISTRATION FORM
   return (
-    <Screen scroll={false}>
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <ScrollView
-          contentContainerStyle={styles.container}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          <Pressable
-            style={styles.backButton}
-            onPress={() => router.back()}
-          >
-            <MaterialCommunityIcons
-              name="arrow-left"
-              size={23}
-              color={COLORS.blue}
-            />
-            <Text style={styles.backText}>Back</Text>
-          </Pressable>
+    <Page
+      header={
+        <ScreenHeader
+          title="Create your account"
+          subtitle="Takes about two minutes"
+          fallbackHref="/onboarding"
+        />
+      }
+    >
+      <Card>
+        <ChoiceGroup
+          label="Who is this account for?"
+          value={accountType}
+          onChange={(value) => setAccountType(value as AccountType)}
+          error={errors.accountType}
+          choices={[
+            {
+              value: 'parent',
+              label: 'Parent or caregiver',
+              description: 'For a child aged 1 month to 6 years',
+            },
+            {
+              value: 'adult',
+              label: 'Myself, aged 50 to 75',
+              description: 'Adult brain health',
+            },
+          ]}
+        />
+      </Card>
 
-          <View style={styles.brand}>
-            <View style={styles.logo}>
-              <MaterialCommunityIcons
-                name="brain"
-                size={42}
-                color="#FFFFFF"
-              />
-            </View>
-
-            <Text style={styles.brandName}>VitaBridge</Text>
-
-            <Text style={styles.mission}>
-              PROTECTING BRAIN HEALTH EARLIER
-            </Text>
-          </View>
-
-          <View style={styles.intro}>
-            <Text style={styles.heading}>
-              Create Your Account
-            </Text>
-
-            <Text style={styles.subtitle}>
-              Begin your journey towards early awareness,
-              informed action and better brain health.
-            </Text>
-          </View>
-
-          <Text style={styles.label}>Full name *</Text>
-
-          <View style={styles.inputContainer}>
-            <MaterialCommunityIcons
-              name="account-outline"
-              size={21}
-              color={COLORS.muted}
-            />
-
-            <TextInput
-              style={styles.input}
-              placeholder="Enter your full name"
-              placeholderTextColor={COLORS.muted}
-              value={name}
-              onChangeText={setName}
-              autoCapitalize="words"
-              autoCorrect={false}
-              autoComplete="name"
-            />
-          </View>
-
-          <Text style={styles.label}>Email address *</Text>
-
-          <View style={styles.inputContainer}>
-            <MaterialCommunityIcons
-              name="email-outline"
-              size={21}
-              color={COLORS.muted}
-            />
-
-            <TextInput
-              style={styles.input}
-              placeholder="Enter your email address"
-              placeholderTextColor={COLORS.muted}
-              value={email}
-              onChangeText={setEmail}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              autoCorrect={false}
-              autoComplete="email"
-            />
-          </View>
-
-          <Text style={styles.label}>Account type *</Text>
-
-          <View style={styles.accountOptions}>
-            <Pressable
-              onPress={() => setAccountType('adult')}
-              style={[
-                styles.accountOption,
-                accountType === 'adult' && styles.selectedAccount,
-              ]}
-            >
-              <MaterialCommunityIcons
-                name="brain"
-                size={25}
-                color={
-                  accountType === 'adult'
-                    ? COLORS.teal
-                    : COLORS.muted
-                }
-              />
-
-              <Text style={styles.accountText}>Adult</Text>
-
-              <Text style={styles.accountDescription}>
-                Personal brain health
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => setAccountType('parent')}
-              style={[
-                styles.accountOption,
-                accountType === 'parent' && styles.selectedAccount,
-              ]}
-            >
-              <MaterialCommunityIcons
-                name="baby-face-outline"
-                size={25}
-                color={
-                  accountType === 'parent'
-                    ? COLORS.teal
-                    : COLORS.muted
-                }
-              />
-
-              <Text style={styles.accountText}>
-                Parent / Guardian
-              </Text>
-
-              <Text style={styles.accountDescription}>
-                Child health management
-              </Text>
-            </Pressable>
-          </View>
-
-          <Text style={styles.label}>Password *</Text>
-
-          <View style={styles.inputContainer}>
-            <MaterialCommunityIcons
-              name="lock-outline"
-              size={21}
-              color={COLORS.muted}
-            />
-
-            <TextInput
-              style={styles.input}
-              placeholder="Create a password"
-              placeholderTextColor={COLORS.muted}
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry={!showPassword}
-              autoComplete="new-password"
-            />
-
-            <Pressable
-              onPress={() => setShowPassword(!showPassword)}
-            >
-              <MaterialCommunityIcons
-                name={
-                  showPassword
-                    ? 'eye-off-outline'
-                    : 'eye-outline'
-                }
-                size={22}
-                color={COLORS.muted}
-              />
-            </Pressable>
-          </View>
-
-          <Text style={styles.helper}>
-            Use at least 12 characters.
-          </Text>
-
-          <Text style={styles.label}>Confirm password *</Text>
-
-          <View style={styles.inputContainer}>
-            <MaterialCommunityIcons
-              name="lock-check-outline"
-              size={21}
-              color={COLORS.muted}
-            />
-
-            <TextInput
-              style={styles.input}
-              placeholder="Re-enter your password"
-              placeholderTextColor={COLORS.muted}
-              value={confirmPassword}
-              onChangeText={setConfirmPassword}
-              secureTextEntry={!showConfirmPassword}
-              autoComplete="new-password"
-            />
-
-            <Pressable
-              onPress={() =>
-                setShowConfirmPassword(!showConfirmPassword)
-              }
-            >
-              <MaterialCommunityIcons
-                name={
-                  showConfirmPassword
-                    ? 'eye-off-outline'
-                    : 'eye-outline'
-                }
-                size={22}
-                color={COLORS.muted}
-              />
-            </Pressable>
-          </View>
-
-          {errorMessage ? (
-            <View style={styles.errorBox}>
-              <MaterialCommunityIcons
-                name="alert-circle-outline"
-                size={21}
-                color={COLORS.danger}
-              />
-
-              <Text style={styles.errorText}>
-                {errorMessage}
-              </Text>
-            </View>
-          ) : null}
-
-          <Pressable
-            style={[
-              styles.button,
-              loading && styles.disabled,
-            ]}
-            onPress={handleRegister}
-            disabled={loading}
-          >
-            {loading ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <>
-                <Text style={styles.buttonText}>
-                  Create Account
-                </Text>
-
+      <Card>
+        <View style={styles.form}>
+          <TextField
+            label="Full name"
+            value={name}
+            onChangeText={setName}
+            autoComplete="name"
+            textContentType="name"
+            required
+            error={errors.name}
+          />
+          <TextField
+            label="Email address"
+            value={email}
+            onChangeText={setEmail}
+            autoCapitalize="none"
+            autoComplete="email"
+            keyboardType="email-address"
+            textContentType="emailAddress"
+            required
+            error={errors.email}
+          />
+          <TextField
+            label="Password"
+            value={password}
+            onChangeText={setPassword}
+            secureToggle
+            autoComplete="new-password"
+            textContentType="newPassword"
+            required
+            error={errors.password}
+          />
+          <View style={styles.checks} accessibilityLabel="Password requirements">
+            {checks.map((check) => (
+              <View key={check.label} style={styles.check}>
                 <MaterialCommunityIcons
-                  name="arrow-right"
-                  size={21}
-                  color="#FFFFFF"
+                  name={check.ok ? 'check-circle' : 'circle-outline'}
+                  size={18}
+                  color={check.ok ? palette.success : palette.textMuted}
                 />
-              </>
-            )}
-          </Pressable>
-
-          <View style={styles.loginContainer}>
-            <Text style={styles.loginText}>
-              Already have an account?
-            </Text>
-
-            <Pressable
-              onPress={() =>
-                router.replace({
-                  pathname: '/(auth)/login',
-                  params: pathway ? { pathway } : {},
-                })
-              }
-            >
-              <Text style={styles.loginLink}>Sign In</Text>
-            </Pressable>
+                <AppText
+                  variant="caption"
+                  tone={check.ok ? 'success' : 'muted'}
+                  accessibilityLabel={`${check.label}: ${check.ok ? 'met' : 'not met'}`}
+                >
+                  {check.label}
+                </AppText>
+              </View>
+            ))}
           </View>
+          <TextField
+            label="Confirm password"
+            value={confirm}
+            onChangeText={setConfirm}
+            secureToggle
+            autoComplete="new-password"
+            required
+            error={errors.confirm}
+          />
+        </View>
+      </Card>
 
-          <View style={styles.privacyBox}>
-            <MaterialCommunityIcons
-              name="shield-lock-outline"
-              size={25}
-              color={COLORS.teal}
-            />
+      <Card tone="tinted">
+        <ChoiceGroup
+          label="Before you continue"
+          multiple
+          value={acknowledged ? ['ack'] : []}
+          onChange={(value) => setAcknowledged((value as string[]).includes('ack'))}
+          error={errors.ack}
+          choices={[
+            {
+              value: 'ack',
+              label: 'I understand that VitaBridge supports screening and awareness and does not diagnose. Healthcare professionals make clinical decisions.',
+            },
+          ]}
+        />
+      </Card>
 
-            <Text style={styles.privacyText}>
-              Your privacy and the protection of your
-              health information matter to VitaBridge.
-            </Text>
-          </View>
+      {formError ? <Banner tone="danger">{formError}</Banner> : null}
 
-          <Text style={styles.disclaimer}>
-            Account creation does not constitute clinical
-            consent or authorize access to another person's
-            health information.
-          </Text>
-
-          <Text style={styles.footer}>
-            Early Awareness. Informed Action. Better Brain Health.
-          </Text>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </Screen>
+      <Button
+        label="Create account"
+        loading={loading}
+        loadingLabel="Creating your account…"
+        onPress={submit}
+        testID="register-submit"
+      />
+      <Button
+        label="I already have an account"
+        variant="ghost"
+        onPress={() => router.replace('/(auth)/login')}
+      />
+    </Page>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flexGrow: 1,
-    paddingHorizontal: 22,
-    paddingTop: 12,
-    paddingBottom: 35,
-    backgroundColor: COLORS.background,
-  },
-  backButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 9,
-  },
-  backText: {
-    color: COLORS.blue,
-    fontWeight: '700',
-    marginLeft: 7,
-  },
-  brand: {
-    alignItems: 'center',
-    marginTop: 12,
-    marginBottom: 25,
-  },
-  logo: {
-    width: 72,
-    height: 72,
-    borderRadius: 22,
-    backgroundColor: COLORS.teal,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  brandName: {
-    fontSize: 30,
-    fontWeight: '900',
-    color: COLORS.blue,
-    marginTop: 9,
-  },
-  mission: {
-    color: COLORS.teal,
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 1.2,
-    marginTop: 5,
-    textAlign: 'center',
-  },
-  intro: {
-    marginBottom: 25,
-  },
-  heading: {
-    color: COLORS.text,
-    fontSize: 27,
-    fontWeight: '900',
-  },
-  subtitle: {
-    color: COLORS.muted,
-    fontSize: 13,
-    lineHeight: 21,
-    marginTop: 8,
-  },
-  label: {
-    color: COLORS.text,
-    fontSize: 13,
-    fontWeight: '800',
-    marginBottom: 9,
-  },
-  inputContainer: {
-    minHeight: 56,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    marginBottom: 19,
-  },
-  input: {
-    flex: 1,
-    paddingVertical: 14,
-    paddingHorizontal: 10,
-    fontSize: 14,
-    color: COLORS.text,
-  },
-  accountOptions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 22,
-  },
-  accountOption: {
-    flex: 1,
-    minHeight: 112,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 13,
-    padding: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  selectedAccount: {
-    borderColor: COLORS.teal,
-    borderWidth: 2,
-    backgroundColor: '#E9F5F2',
-  },
-  accountText: {
-    color: COLORS.text,
-    fontSize: 12,
-    fontWeight: '800',
-    marginTop: 7,
-    textAlign: 'center',
-  },
-  accountDescription: {
-    color: COLORS.muted,
-    fontSize: 9,
-    textAlign: 'center',
-    marginTop: 4,
-  },
-  helper: {
-    color: COLORS.muted,
-    fontSize: 11,
-    marginTop: -12,
-    marginBottom: 18,
-  },
-  button: {
-    backgroundColor: COLORS.teal,
-    borderRadius: 13,
-    minHeight: 56,
-    padding: 16,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 12,
-    marginTop: 8,
-  },
-  disabled: {
-    opacity: 0.6,
-  },
-  buttonText: {
-    color: '#FFFFFF',
-    fontWeight: '900',
-    fontSize: 15,
-  },
-  loginContainer: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    marginTop: 23,
-    gap: 5,
-  },
-  loginText: {
-    color: COLORS.muted,
-    fontSize: 12,
-  },
-  loginLink: {
-    color: COLORS.teal,
-    fontSize: 13,
-    fontWeight: '900',
-  },
-  errorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FCECEC',
-    padding: 12,
-    borderRadius: 10,
-    marginBottom: 15,
-    gap: 8,
-  },
-  errorText: {
-    color: COLORS.danger,
-    flex: 1,
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  successContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  successBrand: {
-    fontSize: 32,
-    fontWeight: '900',
-    color: COLORS.blue,
-    marginTop: 15,
-  },
-  successTitle: {
-    fontSize: 25,
-    fontWeight: '900',
-    color: COLORS.success,
-    textAlign: 'center',
-    marginTop: 35,
-  },
-  successSubtitle: {
-    color: COLORS.blue,
-    fontSize: 18,
-    fontWeight: '800',
-    marginTop: 12,
-    textAlign: 'center',
-  },
-  successDescription: {
-    color: COLORS.muted,
-    textAlign: 'center',
-    fontSize: 14,
-    lineHeight: 23,
-    marginTop: 14,
-  },
-  successInfo: {
-    flexDirection: 'row',
-    backgroundColor: '#E6F3EF',
-    padding: 16,
-    borderRadius: 14,
-    marginTop: 30,
-    gap: 12,
-  },
-  successInfoText: {
-    flex: 1,
-    color: COLORS.text,
-    fontSize: 12,
-    lineHeight: 19,
-  },
-  homeButton: {
-    marginTop: 20,
-    padding: 12,
-  },
-  homeText: {
-    color: COLORS.blue,
-    fontWeight: '700',
-  },
-  privacyBox: {
-    backgroundColor: '#E6F3EF',
-    padding: 15,
-    borderRadius: 13,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginTop: 27,
-  },
-  privacyText: {
-    flex: 1,
-    color: COLORS.muted,
-    fontSize: 11,
-    lineHeight: 17,
-  },
-  disclaimer: {
-    color: COLORS.muted,
-    fontSize: 10,
-    lineHeight: 16,
-    textAlign: 'center',
-    marginTop: 18,
-  },
-  footer: {
-    color: COLORS.blue,
-    fontSize: 10,
-    fontWeight: '800',
-    textAlign: 'center',
-    marginTop: 13,
-  },
+  form: { gap: spacing.md },
+  checks: { gap: spacing.xxs, marginTop: -spacing.xs },
+  check: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
 });

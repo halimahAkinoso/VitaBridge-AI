@@ -1,31 +1,30 @@
-
 import React, {
   createContext,
+  ReactNode,
   useCallback,
   useContext,
   useEffect,
+  useMemo,
+  useRef,
   useState,
-  ReactNode,
 } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 
 import {
-  login as loginRequest,
-  setAuthToken,
   clearAuthToken,
   getCurrentUser,
+  login as loginRequest,
+  setAuthToken,
+  setUnauthorizedHandler,
 } from '../api';
-
-import {
-  getToken,
-  saveToken,
-  removeToken,
-} from './tokenStorage';
+import { getToken, removeToken, saveToken } from './tokenStorage';
+import type { Role } from './routes';
 
 export type User = {
   id: number;
   name: string;
   email: string;
-  role: 'adult' | 'parent' | 'doctor' | 'technician' | 'admin';
+  role: Role;
 };
 
 type AuthContextType = {
@@ -33,176 +32,171 @@ type AuthContextType = {
   token: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  /** Whether the adult/child profile has been created (null = unknown). */
+  profileComplete: boolean | null;
+  /** True after a 401 cleared the session, so sign-in can explain why. */
+  sessionExpired: boolean;
   login: (email: string, password: string) => Promise<User>;
+  /** Used after registration, which already returns a token. */
+  signInWithToken: (token: string, user: User) => Promise<void>;
+  refreshProfileStatus: () => Promise<boolean | null>;
   logout: () => Promise<void>;
 };
 
-const AuthContext = createContext<AuthContextType | undefined>(
-  undefined
-);
+const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-export function AuthProvider({
-  children,
-}: {
-  children: ReactNode;
-}) {
+function isUser(value: unknown): value is User {
+  const v = value as Partial<User> | null;
+  return Boolean(v?.id && v?.email && v?.role);
+}
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [profileComplete, setProfileComplete] = useState<boolean | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const tokenRef = useRef<string | null>(null);
 
-  // Restore the saved authentication token when the app opens.
-  useEffect(() => {
-    let mounted = true;
-
-    const restoreSession = async () => {
-      try {
-        const savedToken = await getToken();
-
-        if (savedToken && mounted) {
-          // Restore the API authentication token first.
-          setAuthToken(savedToken);
-          setToken(savedToken);
-
-          try {
-            const response = await getCurrentUser();
-            const restoredUser = response.data;
-
-            if (
-              restoredUser?.id &&
-              restoredUser?.email &&
-              restoredUser?.role
-            ) {
-              setUser(restoredUser as User);
-            } else {
-              await removeToken();
-              clearAuthToken();
-              setToken(null);
-              setUser(null);
-            }
-          } catch (restoreError) {
-            console.error(
-              'Unable to restore the authenticated user:',
-              restoreError
-            );
-            await removeToken();
-            clearAuthToken();
-            setToken(null);
-            setUser(null);
-          }
-        }
-      } catch (error) {
-        console.error(
-          'Session restoration failed:',
-          error
-        );
-
-        if (mounted) {
-          try {
-            await removeToken();
-          } catch (storageError) {
-            console.error(
-              'Unable to clear saved session:',
-              storageError
-            );
-          }
-
-          clearAuthToken();
-          setToken(null);
-          setUser(null);
-        }
-      } finally {
-        if (mounted) {
-          setIsLoading(false);
-        }
-      }
-    };
-
-    restoreSession();
-
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  // Authenticate the user.
-  const login = useCallback(
-    async (
-      email: string,
-      password: string
-    ): Promise<User> => {
-      const response = await loginRequest(
-        email.trim(),
-        password
-      );
-
-      const receivedToken = response.data?.token;
-      const receivedUser = response.data?.user;
-
-      if (
-        !receivedToken ||
-        !receivedUser?.id ||
-        !receivedUser?.email ||
-        !receivedUser?.role
-      ) {
-        throw new Error(
-          'The server returned an incomplete login response.'
-        );
-      }
-
-      // Save the token before allowing authenticated requests.
-      await saveToken(receivedToken);
-
-      setAuthToken(receivedToken);
-
-      setToken(receivedToken);
-      setUser(receivedUser as User);
-
-      return receivedUser as User;
-    },
-    []
-  );
-
-  // Log out the user.
-  const logout = useCallback(async () => {
+  const clearSession = useCallback(async () => {
     try {
       await removeToken();
     } catch (error) {
-      console.error(
-        'Unable to remove saved authentication token:',
-        error
-      );
-    } finally {
-      clearAuthToken();
-      setToken(null);
-      setUser(null);
+      console.error('Unable to remove saved authentication token:', error);
+    }
+    clearAuthToken();
+    tokenRef.current = null;
+    setToken(null);
+    setUser(null);
+    setProfileComplete(null);
+    // Never leave one account's cached health data visible to the next.
+    queryClient.clear();
+  }, [queryClient]);
+
+  const refreshProfileStatus = useCallback(async () => {
+    try {
+      const response = await getCurrentUser();
+      const complete = response.data?.profile_complete === true;
+      setProfileComplete(complete);
+      return complete;
+    } catch {
+      return null;
     }
   }, []);
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        token,
-        isAuthenticated: Boolean(token),
-        isLoading,
-        login,
-        logout,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  // Restore the saved session when the app opens.
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const savedToken = await getToken();
+        if (!savedToken || !mounted) return;
+        setAuthToken(savedToken);
+        tokenRef.current = savedToken;
+        const response = await getCurrentUser();
+        if (!mounted) return;
+        const data = response.data as (User & { profile_complete?: boolean }) | null;
+        if (isUser(data)) {
+          setToken(savedToken);
+          setUser({ id: data.id, name: data.name, email: data.email, role: data.role });
+          setProfileComplete(data.profile_complete === true);
+        } else {
+          await clearSession();
+        }
+      } catch {
+        // Expired token, offline, or server down: start signed out.
+        if (mounted) await clearSession();
+      } finally {
+        if (mounted) setIsLoading(false);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [clearSession]);
+
+  // Any 401 on an authenticated request ends the session.
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      if (!tokenRef.current) return;
+      setSessionExpired(true);
+      void clearSession();
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [clearSession]);
+
+  const establish = useCallback(async (newToken: string, newUser: User) => {
+    await saveToken(newToken);
+    setAuthToken(newToken);
+    tokenRef.current = newToken;
+    setToken(newToken);
+    setUser(newUser);
+    setSessionExpired(false);
+  }, []);
+
+  const login = useCallback(
+    async (email: string, password: string): Promise<User> => {
+      const response = await loginRequest(email.trim(), password);
+      const receivedToken = response.data?.token;
+      const receivedUser = response.data?.user;
+      if (!receivedToken || !isUser(receivedUser)) {
+        throw new Error('The server returned an incomplete login response.');
+      }
+      queryClient.clear();
+      await establish(receivedToken, receivedUser);
+      return receivedUser;
+    },
+    [establish, queryClient]
   );
+
+  const signInWithToken = useCallback(
+    async (newToken: string, newUser: User) => {
+      queryClient.clear();
+      await establish(newToken, newUser);
+      setProfileComplete(false);
+    },
+    [establish, queryClient]
+  );
+
+  const logout = useCallback(async () => {
+    setSessionExpired(false);
+    await clearSession();
+  }, [clearSession]);
+
+  const value = useMemo(
+    () => ({
+      user,
+      token,
+      isAuthenticated: Boolean(token && user),
+      isLoading,
+      profileComplete,
+      sessionExpired,
+      login,
+      signInWithToken,
+      refreshProfileStatus,
+      logout,
+    }),
+    [
+      user,
+      token,
+      isLoading,
+      profileComplete,
+      sessionExpired,
+      login,
+      signInWithToken,
+      refreshProfileStatus,
+      logout,
+    ]
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
-// Access authentication anywhere in the application.
 export function useAuth() {
   const context = useContext(AuthContext);
-
   if (!context) {
-    throw new Error(
-      'useAuth must be used inside AuthProvider.'
-    );
+    throw new Error('useAuth must be used inside AuthProvider.');
   }
-
   return context;
 }

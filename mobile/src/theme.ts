@@ -1,23 +1,24 @@
+import { palette, shadow } from './ui/tokens';
+
+/**
+ * Legacy colour names, kept so existing screens keep compiling. They now map
+ * onto the design tokens in `src/ui/tokens.ts`; new code should import
+ * `palette` from there instead.
+ */
 export const COLORS = {
-  teal: '#159C91',
-  blue: '#245B83',
-  background: '#F0F6F5',
-  accent: '#E9B96E',
-  text: '#19313A',
-  muted: '#62757A',
-  surface: '#FFFFFF',
-  border: '#D9E7E5',
-  danger: '#B54747',
-  success: '#25755F',
+  teal: palette.primary,
+  blue: palette.info,
+  background: palette.background,
+  accent: palette.accent,
+  text: palette.text,
+  muted: palette.textMuted,
+  surface: palette.surface,
+  border: palette.border,
+  danger: palette.danger,
+  success: palette.success,
 };
 
-export const SHADOW = {
-  shadowColor: '#16333A',
-  shadowOpacity: 0.08,
-  shadowRadius: 14,
-  shadowOffset: { width: 0, height: 5 },
-  elevation: 2,
-};
+export const SHADOW = shadow.card;
 
 export const API_URL =
   (

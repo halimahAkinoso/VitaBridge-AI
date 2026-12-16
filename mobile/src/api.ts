@@ -60,6 +60,32 @@ api.interceptors.request.use(async (config) => {
 });
 
 // --------------------------------------
+// EXPIRED SESSION HANDLING
+// --------------------------------------
+// Tokens last one hour. When an authenticated request comes back 401 the
+// AuthProvider clears the session and returns the user to sign-in, instead
+// of every screen showing its own generic error.
+
+let unauthorizedHandler: (() => void) | null = null;
+
+export const setUnauthorizedHandler = (handler: (() => void) | null) => {
+  unauthorizedHandler = handler;
+};
+
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const url: string = error?.config?.url ?? '';
+    const isAuthEndpoint =
+      url.includes('/auth/login') || url.includes('/auth/register');
+    if (error?.response?.status === 401 && !isAuthEndpoint) {
+      unauthorizedHandler?.();
+    }
+    return Promise.reject(error);
+  }
+);
+
+// --------------------------------------
 // AUTHENTICATION
 // --------------------------------------
 
@@ -288,3 +314,36 @@ export const saveAdultHearingVision = async (payload: {
 
 export const getAdultScreeningHistory = () =>
   api.get('/screening/adult/history');
+// --------------------------------------
+// NOTIFICATION PREFERENCES (opt-in, consent-aware)
+// --------------------------------------
+
+export interface NotificationPreferences {
+  reminders_opt_in: boolean;
+  review_updates_opt_in: boolean;
+  updated_at?: string | null;
+}
+
+export const getNotificationPreferences = () =>
+  api.get<NotificationPreferences>('/notifications/preferences');
+
+export const saveNotificationPreferences = (
+  payload: Pick<NotificationPreferences, 'reminders_opt_in' | 'review_updates_opt_in'>
+) => api.put<NotificationPreferences>('/notifications/preferences', payload);
+
+// --------------------------------------
+// NURA FEEDBACK
+// --------------------------------------
+
+export const sendNuraFeedback = (payload: {
+  rating: 'helpful' | 'not_helpful';
+  reply_id: string;
+  reason?: string;
+}) => api.post('/agent/feedback', payload);
+
+// --------------------------------------
+// CLINICIAN AUDIT TRAIL (admin)
+// --------------------------------------
+
+export const getClinicalAuditLog = (limit = 50) =>
+  api.get('/doctor/audit-log', { params: { limit } });
