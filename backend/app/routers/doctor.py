@@ -16,6 +16,11 @@ from app.models import (
     User,
 )
 from app.routers.users import get_current_user
+from app.services.access import (
+    accessible_person_ids,
+    require_person_access,
+    require_professional,
+)
 from app.services.clinical_audit import record_clinical_action, serialize_audit
 
 
@@ -41,6 +46,13 @@ def require_practitioner(
         )
 
     return current_user
+
+
+def require_clinical_access(
+    current_user: User = Depends(get_current_user),
+):
+    """Patient records: healthcare professionals only, scoped by clinic."""
+    return require_professional(current_user)
 
 
 # ============================================================
@@ -97,52 +109,65 @@ def serialize_screening(record: Screening, person: Person):
 @router.get("/dashboard")
 def dashboard(
     db: Session = Depends(get_db),
-    practitioner: User = Depends(require_practitioner),
+    practitioner: User = Depends(require_clinical_access),
 ):
-    total_patients = db.query(Person).count()
+    ids = accessible_person_ids(db, practitioner)
+    in_scope = Screening.person_id.in_(ids)
 
-    total_screenings = db.query(Screening).count()
+    total_patients = db.query(Person).filter(Person.id.in_(ids)).count()
+
+    total_screenings = db.query(Screening).filter(in_scope).count()
 
     pending_reviews = (
         db.query(Screening)
-        .filter(Screening.clinician_reviewed.is_(False))
+        .filter(in_scope, Screening.clinician_reviewed.is_(False))
         .count()
     )
 
     completed_reviews = (
         db.query(Screening)
-        .filter(Screening.clinician_reviewed.is_(True))
+        .filter(in_scope, Screening.clinician_reviewed.is_(True))
         .count()
     )
 
     open_referrals = (
         db.query(Referral)
-        .filter(Referral.status == "OPEN")
+        .filter(Referral.person_id.in_(ids), Referral.status == "OPEN")
         .count()
     )
 
     active_referrals = (
         db.query(Referral)
-        .filter(Referral.status.in_(("OPEN", "SCHEDULED", "IN_PROGRESS")))
+        .filter(
+            Referral.person_id.in_(ids),
+            Referral.status.in_(("OPEN", "SCHEDULED", "IN_PROGRESS")),
+        )
         .count()
     )
 
-    adult_items = _adult_queue_items(db)
+    adult_items = _adult_queue_items(db, ids)
     adult_pending = sum(1 for item in adult_items if item["pending_review"])
 
     follow_up_cases = (
         db.query(Screening)
-        .filter(Screening.risk.in_(("FOLLOW_UP_RECOMMENDED", "URGENT_REVIEW")))
+        .filter(
+            in_scope,
+            Screening.risk.in_(("FOLLOW_UP_RECOMMENDED", "URGENT_REVIEW")),
+        )
         .count()
     ) + (
         db.query(AdultClinicalReview)
-        .filter(AdultClinicalReview.decision.in_(("FOLLOW_UP", "ACT", "WATCH")))
+        .filter(
+            AdultClinicalReview.person_id.in_(ids),
+            AdultClinicalReview.decision.in_(("FOLLOW_UP", "ACT", "WATCH")),
+        )
         .count()
     )
 
     activity_rows = (
         db.query(ClinicalAuditLog, User.name)
         .join(User, ClinicalAuditLog.actor_id == User.id)
+        .filter(ClinicalAuditLog.person_id.in_(ids))
         .order_by(ClinicalAuditLog.created_at.desc())
         .limit(10)
         .all()
@@ -151,6 +176,7 @@ def dashboard(
     recent_records = (
         db.query(Screening, Person)
         .join(Person, Screening.person_id == Person.id)
+        .filter(in_scope)
         .order_by(Screening.created_at.desc())
         .limit(20)
         .all()
@@ -159,7 +185,7 @@ def dashboard(
     pending_records = (
         db.query(Screening, Person)
         .join(Person, Screening.person_id == Person.id)
-        .filter(Screening.clinician_reviewed.is_(False))
+        .filter(in_scope, Screening.clinician_reviewed.is_(False))
         .order_by(Screening.created_at.asc())
         .limit(20)
         .all()
@@ -201,7 +227,7 @@ def dashboard(
 def get_screening_detail(
     screening_id: int,
     db: Session = Depends(get_db),
-    practitioner: User = Depends(require_practitioner),
+    practitioner: User = Depends(require_clinical_access),
 ):
     result = (
         db.query(Screening, Person)
@@ -217,6 +243,7 @@ def get_screening_detail(
         )
 
     record, person = result
+    require_person_access(db, practitioner, person.id)
 
     # Reading a patient record is an auditable access.
     record_clinical_action(
@@ -318,7 +345,7 @@ def review(
     screening_id: int,
     payload: ReviewRequest,
     db: Session = Depends(get_db),
-    practitioner: User = Depends(require_practitioner),
+    practitioner: User = Depends(require_clinical_access),
 ):
     record = (
         db.query(Screening)
@@ -331,6 +358,8 @@ def review(
             status_code=404,
             detail="Screening record not found.",
         )
+
+    require_person_access(db, practitioner, record.person_id)
 
     if record.clinician_reviewed:
         raise HTTPException(
@@ -406,8 +435,9 @@ def referral(
     person_id: int,
     payload: ReferralRequest,
     db: Session = Depends(get_db),
-    practitioner: User = Depends(require_practitioner),
+    practitioner: User = Depends(require_clinical_access),
 ):
+    require_person_access(db, practitioner, person_id)
     person = (
         db.query(Person)
         .filter(Person.id == person_id)
@@ -465,14 +495,22 @@ def referral(
 # GET /api/doctor/review-queue
 # ============================================================
 
-def _adult_queue_items(db: Session) -> list[dict]:
-    """One item per adult with saved assessments, pending if newer than review."""
+def _adult_queue_items(db: Session, person_ids) -> list[dict]:
+    """One item per adult with saved assessments, pending if newer than review.
+
+    `person_ids` is the caller's accessible-patients sub-query.
+    """
     from app.routers.screening import _latest_assessment_time
 
-    people = db.query(Person).filter(Person.type == "adult").all()
+    people = (
+        db.query(Person)
+        .filter(Person.type == "adult", Person.id.in_(person_ids))
+        .all()
+    )
     latest_reviews = {}
     for review in (
         db.query(AdultClinicalReview)
+        .filter(AdultClinicalReview.person_id.in_(person_ids))
         .order_by(AdultClinicalReview.created_at.asc())
         .all()
     ):
@@ -517,15 +555,19 @@ def review_queue(
     q: Optional[str] = Query(default=None, max_length=100),
     sort: Literal["oldest", "newest"] = "oldest",
     db: Session = Depends(get_db),
-    practitioner: User = Depends(require_practitioner),
+    practitioner: User = Depends(require_clinical_access),
 ):
     items: list[dict] = []
+    ids = accessible_person_ids(db, practitioner)
 
     if category in ("all", "child"):
         rows = (
             db.query(Screening, Person)
             .join(Person, Screening.person_id == Person.id)
-            .filter(Screening.kind == "CHILD_DEVELOPMENT")
+            .filter(
+                Screening.kind == "CHILD_DEVELOPMENT",
+                Screening.person_id.in_(ids),
+            )
             .all()
         )
         for record, person in rows:
@@ -548,7 +590,7 @@ def review_queue(
             )
 
     if category in ("all", "adult"):
-        items.extend(_adult_queue_items(db))
+        items.extend(_adult_queue_items(db, ids))
 
     if status == "pending":
         items = [item for item in items if item["pending_review"]]

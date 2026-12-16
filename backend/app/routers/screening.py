@@ -22,6 +22,11 @@ from app.routers.users import get_current_user
 from app.services.instrument_registry import list_instruments
 from app.services.clinical_nlp import extract_features
 from app.services.clinical_audit import record_clinical_action
+from app.services.access import (
+    accessible_person_ids,
+    require_person_access,
+    require_professional,
+)
 from app.services.notify import dispatch_in_background, enqueue_event
 
 
@@ -79,6 +84,9 @@ def calculate_age_in_years(dob: date) -> int:
 # =========================================================
 
 class ChildScreeningRequest(BaseModel):
+    # Which of the guardian's children; defaults to the first child.
+    child_id: Optional[int] = Field(default=None, ge=1)
+
     age_months: Optional[int] = Field(
         default=None,
         ge=0,
@@ -281,7 +289,9 @@ class ReferralStatusRequest(BaseModel):
 def get_parent_child(
     current_user: User,
     db: Session,
+    child_id: Optional[int] = None,
 ) -> Person:
+    """The guardian's child: `child_id` if given, else the first child."""
 
     if current_user.role != "parent":
         raise HTTPException(
@@ -289,20 +299,22 @@ def get_parent_child(
             detail="A parent account is required for child screening.",
         )
 
-    child = (
-        db.query(Person)
-        .filter(
-            Person.owner_id == current_user.id,
-            Person.type == "child",
-        )
-        .order_by(Person.id.asc())
-        .first()
+    query = db.query(Person).filter(
+        Person.owner_id == current_user.id,
+        Person.type == "child",
     )
+    if child_id is not None:
+        query = query.filter(Person.id == child_id)
+    child = query.order_by(Person.id.asc()).first()
 
     if not child:
         raise HTTPException(
             status_code=404,
-            detail="Complete the child profile before screening.",
+            detail=(
+                "Child profile not found."
+                if child_id is not None
+                else "Complete the child profile before screening."
+            ),
         )
 
     return child
@@ -333,12 +345,9 @@ def get_adult_person(
 
 
 def require_clinician(current_user: User):
-
-    if current_user.role not in ("doctor", "admin"):
-        raise HTTPException(
-            status_code=403,
-            detail="Authorised clinician access is required.",
-        )
+    """Healthcare professionals only; record access is further scoped by
+    clinic membership (see app.services.access)."""
+    require_professional(current_user)
 
 
 def verify_child_eligibility(child: Person) -> int:
@@ -423,7 +432,7 @@ def child_screen(
     db: Session = Depends(get_db),
 ):
 
-    child = get_parent_child(current_user, db)
+    child = get_parent_child(current_user, db, payload.child_id)
 
     actual_age_months = verify_child_eligibility(child)
 
@@ -1127,7 +1136,10 @@ def adult_clinician_queue(
     require_clinician(current_user)
     people = (
         db.query(Person)
-        .filter(Person.type == "adult")
+        .filter(
+            Person.type == "adult",
+            Person.id.in_(accessible_person_ids(db, current_user)),
+        )
         .order_by(Person.created_at.asc())
         .all()
     )
@@ -1199,6 +1211,7 @@ def create_adult_clinical_review(
     db: Session = Depends(get_db),
 ):
     require_clinician(current_user)
+    require_person_access(db, current_user, person_id)
     person = (
         db.query(Person)
         .filter(Person.id == person_id, Person.type == "adult")
@@ -1345,6 +1358,7 @@ def get_child_clinician_queue(
         .filter(
             Screening.kind == "CHILD_DEVELOPMENT",
             Screening.clinician_reviewed == False,
+            Screening.person_id.in_(accessible_person_ids(db, current_user)),
         )
         .order_by(Screening.created_at.asc())
         .all()
@@ -1394,6 +1408,8 @@ def review_child_screening(
             status_code=404,
             detail="Child screening record not found.",
         )
+
+    require_person_access(db, current_user, record.person_id)
 
     if record.clinician_reviewed:
         raise HTTPException(
@@ -1519,8 +1535,10 @@ def get_referral_tracking(
             Referral.person_id == -1
         )
 
-    elif current_user.role in ("doctor", "admin"):
-        query = db.query(Referral)
+    elif current_user.role == "doctor":
+        query = db.query(Referral).filter(
+            Referral.person_id.in_(accessible_person_ids(db, current_user))
+        )
 
     else:
         raise HTTPException(
@@ -1587,6 +1605,8 @@ def update_referral_status(
             status_code=404,
             detail="Referral not found.",
         )
+
+    require_person_access(db, current_user, referral.person_id)
 
     previous_status = referral.status
     referral.status = payload.status
@@ -1696,6 +1716,7 @@ def retrieve_screening_history(
 
 @router.get("/history")
 def my_screening_history(
+    child_id: Optional[int] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1714,15 +1735,13 @@ def my_screening_history(
             detail="This account cannot access screening history.",
         )
 
-    person = (
-        db.query(Person)
-        .filter(
-            Person.owner_id == current_user.id,
-            Person.type == expected_type,
-        )
-        .order_by(Person.id.asc())
-        .first()
+    query = db.query(Person).filter(
+        Person.owner_id == current_user.id,
+        Person.type == expected_type,
     )
+    if child_id is not None and expected_type == "child":
+        query = query.filter(Person.id == child_id)
+    person = query.order_by(Person.id.asc()).first()
 
     if not person:
         raise HTTPException(

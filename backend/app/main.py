@@ -18,6 +18,7 @@ from app.core.database import engine, Base, ensure_screening_submission_id
 # Import application routers
 from app.routers import (
     ai,
+    clinics,
     auth,
     users,
     screening,
@@ -90,6 +91,11 @@ app.include_router(
     notifications.router,
     prefix="/api/notifications",
     tags=["Notifications"],
+)
+app.include_router(
+    clinics.router,
+    prefix="/api/clinics",
+    tags=["Clinics"],
 )
 app.include_router(
     ai.router,

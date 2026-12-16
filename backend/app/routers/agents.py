@@ -38,6 +38,8 @@ ABU_DHABI = timezone(timedelta(hours=4), name="Asia/Abu_Dhabi")
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
+    # Guardians with several children choose which child Nura talks about.
+    person_id: Optional[int] = Field(default=None, ge=1)
 
 
 class CheckInRequest(BaseModel):
@@ -82,7 +84,9 @@ def _audit_agent_output(
         ) from exc
 
 
-def _get_person(current_user: User, db: Session) -> Person:
+def _get_person(
+    current_user: User, db: Session, person_id: Optional[int] = None
+) -> Person:
     if current_user.role not in ("adult", "parent"):
         raise HTTPException(
             status_code=403,
@@ -90,15 +94,13 @@ def _get_person(current_user: User, db: Session) -> Person:
         )
 
     person_type = "adult" if current_user.role == "adult" else "child"
-    person = (
-        db.query(Person)
-        .filter(
-            Person.owner_id == current_user.id,
-            Person.type == person_type,
-        )
-        .order_by(Person.id.asc())
-        .first()
+    query = db.query(Person).filter(
+        Person.owner_id == current_user.id,
+        Person.type == person_type,
     )
+    if person_id is not None:
+        query = query.filter(Person.id == person_id)
+    person = query.order_by(Person.id.asc()).first()
     if not person:
         raise HTTPException(
             status_code=404,
@@ -1591,10 +1593,11 @@ def _child_nura_reply(
 
 @router.get("/nura-context")
 def nura_context(
+    person_id: Optional[int] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    person = _get_person(current_user, db)
+    person = _get_person(current_user, db, person_id)
     if current_user.role == "adult":
         overview = _build_overview(person, db)
         result = {
@@ -1626,7 +1629,7 @@ def chat(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    person = _get_person(current_user, db)
+    person = _get_person(current_user, db, payload.person_id)
     message = payload.message.strip()
     red_flags = check_red_flags(message)
     if red_flags:

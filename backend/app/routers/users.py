@@ -11,7 +11,7 @@ from jose import JWTError
 from app.core.database import get_db
 from app.core.dates import age_in_months, parse_dob
 from app.core.security import decode_token
-from app.models import User, Person
+from app.models import Clinic, GuardianVerification, PatientClinicLink, Person, User
 
 router = APIRouter()
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -62,6 +62,9 @@ class ProfileRequest(BaseModel):
     # Child fields
     guardian_name: Optional[str] = None
     relationship: Optional[str] = None
+    # Which child to update when a guardian has several; omitted means the
+    # first child (or create one if none exists).
+    child_id: Optional[int] = Field(default=None, ge=1)
 
 
 def serialize_person(person: Person):
@@ -82,6 +85,56 @@ def serialize_person(person: Person):
     }
 
 
+def guardian_verification(db: Session, person: Person) -> Optional[dict]:
+    """Latest clinic verification of the child's current guardian account."""
+    if person.type != "child":
+        return None
+    row = (
+        db.query(GuardianVerification, Clinic.name)
+        .join(Clinic, Clinic.id == GuardianVerification.clinic_id)
+        .filter(
+            GuardianVerification.child_person_id == person.id,
+            GuardianVerification.guardian_user_id == person.owner_id,
+        )
+        .order_by(GuardianVerification.verified_at.desc())
+        .first()
+    )
+    if not row:
+        return {"status": "SELF_DECLARED"}
+    verification, clinic_name = row
+    return {
+        "status": "VERIFIED_BY_CLINIC",
+        "clinic_name": clinic_name,
+        "method": verification.method,
+        "verified_at": verification.verified_at.isoformat(),
+    }
+
+
+def serialize_child(db: Session, person: Person) -> dict:
+    active_clinics = (
+        db.query(PatientClinicLink.id)
+        .filter(
+            PatientClinicLink.person_id == person.id,
+            PatientClinicLink.status == "ACTIVE",
+        )
+        .count()
+    )
+    return {
+        **serialize_person(person),
+        "guardian_verification": guardian_verification(db, person),
+        "active_clinic_count": active_clinics,
+    }
+
+
+def owned_children(db: Session, user: User) -> list[Person]:
+    return (
+        db.query(Person)
+        .filter(Person.owner_id == user.id, Person.type == "child")
+        .order_by(Person.id.asc())
+        .all()
+    )
+
+
 @router.get("/me")
 def me(
     current_user: User = Depends(get_current_user),
@@ -99,7 +152,7 @@ def me(
         .first()
     )
 
-    return {
+    result = {
         "id": current_user.id,
         "name": current_user.name,
         "email": current_user.email,
@@ -108,24 +161,45 @@ def me(
         "profile_complete": person is not None,
         "profile": serialize_person(person) if person else None,
     }
+    if current_user.role == "parent":
+        result["children"] = [
+            serialize_child(db, child) for child in owned_children(db, current_user)
+        ]
+    return result
+
+
+@router.get("/children")
+def list_children(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.role != "parent":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only parent or guardian accounts have child profiles.",
+        )
+    children = owned_children(db, current_user)
+    return {
+        "count": len(children),
+        "children": [serialize_child(db, child) for child in children],
+    }
 
 
 @router.get("/profile")
 def get_profile(
+    child_id: Optional[int] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     profile_type = "adult" if current_user.role == "adult" else "child"
 
-    person = (
-        db.query(Person)
-        .filter(
-            Person.owner_id == current_user.id,
-            Person.type == profile_type,
-        )
-        .order_by(Person.id.asc())
-        .first()
+    query = db.query(Person).filter(
+        Person.owner_id == current_user.id,
+        Person.type == profile_type,
     )
+    if child_id is not None and profile_type == "child":
+        query = query.filter(Person.id == child_id)
+    person = query.order_by(Person.id.asc()).first()
 
     if not person:
         raise HTTPException(
@@ -136,12 +210,9 @@ def get_profile(
     return serialize_person(person)
 
 
-@router.post("/profile")
-def save_profile(
-    payload: ProfileRequest,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
+def _validated_profile_fields(
+    payload: ProfileRequest, current_user: User
+) -> tuple[str, date, dict]:
     expected_type = "adult" if current_user.role == "adult" else "child"
 
     if payload.profile_type != expected_type:
@@ -191,36 +262,14 @@ def save_profile(
         "relationship": payload.relationship,
         "consent_recorded_at": datetime.now(timezone.utc).isoformat(),
     }
+    if expected_type == "child":
+        # The account holder declares they are the parent or legal guardian.
+        # A clinic can later record that it verified this in person.
+        profile_fields["guardian_declared_at"] = profile_fields["consent_recorded_at"]
+    return expected_type, dob, profile_fields
 
-    person = (
-        db.query(Person)
-        .filter(
-            Person.owner_id == current_user.id,
-            Person.type == expected_type,
-        )
-        .order_by(Person.id.asc())
-        .first()
-    )
 
-    if person:
-        person.name = payload.name.strip()
-        person.dob = dob.isoformat()
-        person.sex = payload.sex
-        # Merge: `baseline` also holds saved assessments and their history,
-        # which a profile edit must never erase.
-        person.baseline = {**(person.baseline or {}), **profile_fields}
-    else:
-        person = Person(
-            owner_id=current_user.id,
-            name=payload.name.strip(),
-            dob=dob.isoformat(),
-            sex=payload.sex,
-            type=expected_type,
-            language=current_user.language or "en",
-            baseline=profile_fields,
-        )
-        db.add(person)
-
+def _commit_profile(db: Session, person: Person, message: str) -> dict:
     try:
         db.commit()
         db.refresh(person)
@@ -230,9 +279,86 @@ def save_profile(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to save profile. Please try again.",
         )
-
     return {
-        "message": "Profile saved successfully.",
+        "message": message,
         "profile_complete": True,
         "profile": serialize_person(person),
     }
+
+
+def _new_person(current_user: User, payload: ProfileRequest, expected_type, dob, fields):
+    return Person(
+        owner_id=current_user.id,
+        name=payload.name.strip(),
+        dob=dob.isoformat(),
+        sex=payload.sex,
+        type=expected_type,
+        language=current_user.language or "en",
+        baseline=fields,
+    )
+
+
+@router.post("/profile")
+def save_profile(
+    payload: ProfileRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    expected_type, dob, profile_fields = _validated_profile_fields(
+        payload, current_user
+    )
+
+    query = db.query(Person).filter(
+        Person.owner_id == current_user.id,
+        Person.type == expected_type,
+    )
+    if payload.child_id is not None and expected_type == "child":
+        query = query.filter(Person.id == payload.child_id)
+    person = query.order_by(Person.id.asc()).first()
+
+    if payload.child_id is not None and person is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Child profile not found.",
+        )
+
+    if person:
+        person.name = payload.name.strip()
+        person.dob = dob.isoformat()
+        person.sex = payload.sex
+        # Merge: `baseline` also holds saved assessments and their history,
+        # which a profile edit must never erase.
+        person.baseline = {**(person.baseline or {}), **profile_fields}
+    else:
+        person = _new_person(current_user, payload, expected_type, dob, profile_fields)
+        db.add(person)
+
+    return _commit_profile(db, person, "Profile saved successfully.")
+
+
+MAX_CHILDREN_PER_GUARDIAN = 10
+
+
+@router.post("/children", status_code=status.HTTP_201_CREATED)
+def add_child(
+    payload: ProfileRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Add another child profile to a parent or guardian account."""
+    if current_user.role != "parent":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only parent or guardian accounts can add child profiles.",
+        )
+    expected_type, dob, profile_fields = _validated_profile_fields(
+        payload, current_user
+    )
+    if len(owned_children(db, current_user)) >= MAX_CHILDREN_PER_GUARDIAN:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This account has reached the limit of child profiles.",
+        )
+    person = _new_person(current_user, payload, expected_type, dob, profile_fields)
+    db.add(person)
+    return _commit_profile(db, person, "Child profile added.")

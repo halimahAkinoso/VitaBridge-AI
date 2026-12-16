@@ -21,6 +21,7 @@ from app.models import (
     User,
 )
 from app.services import notify, nura_llm
+from clinic_helpers import grant_clinic_access
 
 client = TestClient(app)
 PASSWORD = "Synthetic-Password-123"
@@ -238,6 +239,7 @@ def test_review_queue_filters_and_audit_trail():
     adult_token, person_id = adult_with_profile("Synthetic Queue Adult")
     client.post("/api/screening/adult/baseline", headers=auth(adult_token), json=BASELINE)
     doctor = make_staff("doctor")
+    grant_clinic_access(doctor, person_id)
     admin = make_staff("admin")
 
     # Patients cannot see the queue.
@@ -308,6 +310,7 @@ def test_child_review_creates_referral_audit_and_dashboard_activity():
     screening_id = submitted.json()["screening"]["id"]
 
     doctor = make_staff("doctor")
+    grant_clinic_access(doctor, submitted.json()["screening"]["person_id"])
     detail = client.get(f"/api/doctor/screening/{screening_id}", headers=auth(doctor))
     assert detail.status_code == 200
     assert "history" in detail.json() and "referrals" in detail.json()
@@ -376,6 +379,7 @@ def _child_submission_and_review(opt_in: bool) -> int:
     ).json()
     screening_id = sub["screening"]["id"]
     doctor = make_staff("doctor")
+    grant_clinic_access(doctor, sub["screening"]["person_id"])
     client.post(
         f"/api/screening/clinician/child-review/{screening_id}",
         headers=auth(doctor),
@@ -674,6 +678,7 @@ def test_journey_professional_review_and_follow_up():
     adult_token, person_id = adult_with_profile()
     client.post("/api/screening/adult/baseline", headers=auth(adult_token), json=BASELINE)
     doctor = make_staff("doctor")
+    grant_clinic_access(doctor, person_id)
     queue = client.get("/api/doctor/review-queue", headers=auth(doctor)).json()["items"]
     assert any(item["person_id"] == person_id for item in queue)
     review = client.post(

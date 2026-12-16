@@ -20,6 +20,15 @@ ALLOWED_DETAIL_KEYS = {
     "created_role",
     "legacy_endpoint",
     "category",
+    "clinic_id",
+    "from_clinic_id",
+    "to_clinic_id",
+    "source",
+    "consent_basis",
+    "invitation_kind",
+    "membership_role",
+    "verification_method",
+    "profile_type",
 }
 
 

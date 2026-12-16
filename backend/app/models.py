@@ -202,3 +202,140 @@ class NuraFeedback(Base):
     rating = Column(String(20), nullable=False)
     reason = Column(String(40), nullable=True)
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+# ---------------------------------------------------------------------------
+# Multi-clinic access
+#
+# Patients (adult profiles and child profiles) link to clinics many-to-many.
+# A clinician sees a patient only through an ACTIVE link to a clinic in which
+# the clinician holds an active membership.
+# ---------------------------------------------------------------------------
+
+
+class Clinic(Base):
+    __tablename__ = "clinics"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(150), nullable=False)
+    location = Column(String(150), nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class ClinicMembership(Base):
+    """A healthcare professional's membership of a clinic.
+
+    role: CLINICIAN (clinical access, can register and invite patients,
+    send and accept referrals) or CLINIC_ADMIN (all of that, plus managing
+    the clinic's members).
+    """
+
+    __tablename__ = "clinic_memberships"
+    __table_args__ = (
+        UniqueConstraint("clinic_id", "user_id", name="uq_clinic_membership"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    role = Column(String(30), nullable=False, default="CLINICIAN")
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class PatientClinicLink(Base):
+    """Many-to-many link between a patient profile and a clinic.
+
+    source: CLINIC_REGISTRATION, CLINICIAN_REGISTRATION, INVITATION, REFERRAL
+            or LEGACY_BACKFILL.
+    consent_basis: STAFF_ATTESTED (staff recorded that consent was obtained),
+            PATIENT_ACCEPTED, GUARDIAN_ACCEPTED or LEGACY_BACKFILL.
+    """
+
+    __tablename__ = "patient_clinic_links"
+    __table_args__ = (
+        UniqueConstraint("person_id", "clinic_id", name="uq_patient_clinic"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    person_id = Column(Integer, ForeignKey("persons.id"), nullable=False, index=True)
+    clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False, index=True)
+    status = Column(String(20), nullable=False, default="ACTIVE", index=True)
+    source = Column(String(40), nullable=False)
+    consent_basis = Column(String(40), nullable=False)
+    consent_recorded_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
+    consent_recorded_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    ended_at = Column(DateTime(timezone=True), nullable=True)
+    ended_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+
+class ClinicInvitation(Base):
+    """A one-time code from a clinic.
+
+    kind CLAIM_PROFILE: hands a clinic-registered profile to the patient or
+    guardian who redeems it. kind CONNECT: links one of the redeemer's own
+    profiles to the clinic. Only a SHA-256 hash of the code is stored.
+    invitee_user_id is set when the clinic addressed the request to an
+    existing account, so it also appears in that account's app.
+    """
+
+    __tablename__ = "clinic_invitations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code_hash = Column(String(64), nullable=False, unique=True, index=True)
+    kind = Column(String(20), nullable=False)
+    clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False, index=True)
+    person_id = Column(Integer, ForeignKey("persons.id"), nullable=True)
+    profile_type = Column(String(20), nullable=True)
+    invitee_user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    status = Column(String(20), nullable=False, default="PENDING", index=True)
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    responded_at = Column(DateTime(timezone=True), nullable=True)
+    responded_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+
+class ClinicReferral(Base):
+    """A clinician at one clinic refers a patient to another clinic.
+
+    The receiving clinic gets record access only after it accepts.
+    """
+
+    __tablename__ = "clinic_referrals"
+
+    id = Column(Integer, primary_key=True, index=True)
+    person_id = Column(Integer, ForeignKey("persons.id"), nullable=False, index=True)
+    from_clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False)
+    to_clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False, index=True)
+    reason = Column(Text, nullable=False)
+    specialty = Column(String(100), nullable=True)
+    consent_attested = Column(Boolean, nullable=False, default=False)
+    status = Column(String(20), nullable=False, default="PENDING", index=True)
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    decided_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    decided_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class GuardianVerification(Base):
+    """A clinic's record that it checked a guardian's identity and
+    relationship to a child (for example, in person with documents).
+
+    Valid only while guardian_user_id is still the child's owner account.
+    """
+
+    __tablename__ = "guardian_verifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    child_person_id = Column(Integer, ForeignKey("persons.id"), nullable=False, index=True)
+    guardian_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    clinic_id = Column(Integer, ForeignKey("clinics.id"), nullable=False)
+    method = Column(String(40), nullable=False)
+    verified_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    verified_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)

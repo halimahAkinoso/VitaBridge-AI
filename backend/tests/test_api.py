@@ -7,6 +7,7 @@ from app.core.database import SessionLocal
 from app.core.security import hash_password
 from app.main import app
 from app.models import AIInferenceAudit, Person, Screening, User
+from clinic_helpers import grant_clinic_access
 
 
 client = TestClient(app)
@@ -976,6 +977,7 @@ def test_adult_clinician_review_requires_clinician_and_creates_referral():
         "Authorization": f"Bearer {clinician_login.json()['token']}",
     }
     person_id = profile.json()["profile"]["id"]
+    grant_clinic_access(clinician_login.json()["token"], person_id)
 
     assert client.get(
         "/api/screening/clinician/adult-queue",
