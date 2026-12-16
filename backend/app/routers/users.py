@@ -1,5 +1,5 @@
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from jose import JWTError
 
 from app.core.database import get_db
+from app.core.dates import age_in_months, parse_dob
 from app.core.security import decode_token
 from app.models import User, Person
 
@@ -162,7 +163,27 @@ def save_profile(
                 detail="Guardian name and relationship are required.",
             )
 
-    baseline = {
+    dob = parse_dob(payload.date_of_birth)
+    if dob is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Enter the date of birth as YYYY-MM-DD or DD/MM/YYYY.",
+        )
+    if dob > date.today():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Date of birth cannot be in the future.",
+        )
+    if payload.profile_type == "child" and age_in_months(dob) > 72:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "The child development pathway is for children up to "
+                "6 years (72 months)."
+            ),
+        )
+
+    profile_fields = {
         "phone": payload.phone.strip(),
         "health_history": payload.health_history,
         "caregiver_name": payload.caregiver_name,
@@ -183,18 +204,20 @@ def save_profile(
 
     if person:
         person.name = payload.name.strip()
-        person.dob = payload.date_of_birth
+        person.dob = dob.isoformat()
         person.sex = payload.sex
-        person.baseline = baseline
+        # Merge: `baseline` also holds saved assessments and their history,
+        # which a profile edit must never erase.
+        person.baseline = {**(person.baseline or {}), **profile_fields}
     else:
         person = Person(
             owner_id=current_user.id,
             name=payload.name.strip(),
-            dob=payload.date_of_birth,
+            dob=dob.isoformat(),
             sex=payload.sex,
             type=expected_type,
             language=current_user.language or "en",
-            baseline=baseline,
+            baseline=profile_fields,
         )
         db.add(person)
 

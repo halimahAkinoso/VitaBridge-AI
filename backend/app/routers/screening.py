@@ -1,14 +1,15 @@
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.core.database import get_db
+from app.core.dates import parse_dob
 from app.models import (
     AdultClinicalReview,
     User,
@@ -20,6 +21,8 @@ from app.models import (
 from app.routers.users import get_current_user
 from app.services.instrument_registry import list_instruments
 from app.services.clinical_nlp import extract_features
+from app.services.clinical_audit import record_clinical_action
+from app.services.notify import dispatch_in_background, enqueue_event
 
 
 router = APIRouter()
@@ -36,11 +39,9 @@ def parse_date_of_birth(value: Optional[str]) -> date:
             detail="Date of birth is missing.",
         )
 
-    for date_format in ("%Y-%m-%d", "%Y/%m/%d"):
-        try:
-            return datetime.strptime(value.strip(), date_format).date()
-        except ValueError:
-            continue
+    parsed = parse_dob(value)
+    if parsed is not None:
+        return parsed
 
     raise HTTPException(
         status_code=400,
@@ -163,9 +164,57 @@ class AdultBaselineRequest(BaseModel):
 # ADULT HEARING AND VISION REQUEST
 # =========================================================
 
+FREQUENCY = ("Never", "Sometimes", "Often", "Always")
+SUPPORT = ("Yes", "No", "Prefer not to say")
+
+# The self-report questions the app shows. Only these keys and answers are
+# stored, so the health record cannot fill with arbitrary data.
+HEARING_VISION_QUESTIONS: dict[str, tuple[str, ...]] = {
+    "hearing_difficulty": FREQUENCY,
+    "hearing_environment": FREQUENCY,
+    "hearing_aid": SUPPORT,
+    "vision_difficulty": FREQUENCY,
+    "vision_reading": FREQUENCY,
+    "vision_support": SUPPORT,
+}
+
+
 class AdultHearingVisionRequest(BaseModel):
     responses: dict[str, str] = Field(default_factory=dict)
     completed_at: Optional[str] = Field(default=None, max_length=50)
+
+    @field_validator("responses")
+    @classmethod
+    def known_questions_and_answers(cls, value: dict[str, str]):
+        unknown = sorted(set(value) - set(HEARING_VISION_QUESTIONS))
+        if unknown:
+            raise ValueError(f"Unknown question(s): {', '.join(unknown)}.")
+        for key, answer in value.items():
+            if answer not in HEARING_VISION_QUESTIONS[key]:
+                allowed = ", ".join(HEARING_VISION_QUESTIONS[key])
+                raise ValueError(
+                    f"'{answer}' is not a valid answer for {key}. "
+                    f"Choose one of: {allowed}."
+                )
+        return value
+
+    @field_validator("completed_at")
+    @classmethod
+    def real_timestamp_not_in_future(cls, value: Optional[str]):
+        # Answers may be captured offline and sent later, so an earlier
+        # time is accepted, but it must be a real ISO-8601 timestamp and
+        # not in the future (allowing five minutes of clock skew).
+        if value is None:
+            return None
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("completed_at must be an ISO-8601 timestamp.") from exc
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        if parsed > datetime.now(timezone.utc) + timedelta(minutes=5):
+            raise ValueError("completed_at cannot be in the future.")
+        return value
 
 
 class AdultClinicalReviewRequest(BaseModel):
@@ -369,6 +418,7 @@ def serialize_screening(record: Screening) -> dict:
 @router.post("/child")
 def child_screen(
     payload: ChildScreeningRequest,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -439,8 +489,16 @@ def child_screen(
 
     try:
         db.add(record)
+        db.flush()
+        enqueue_event(
+            db,
+            "screening.submitted",
+            "screening",
+            record.id,
+        )
         db.commit()
         db.refresh(record)
+        background_tasks.add_task(dispatch_in_background)
 
     except IntegrityError:
         db.rollback()
@@ -725,6 +783,7 @@ def append_adult_assessment_history(
 @router.post("/adult/baseline")
 def save_adult_baseline(
     payload: AdultBaselineRequest,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -778,10 +837,18 @@ def save_adult_baseline(
     baseline["adult_health_assessment"] = assessment
 
     person.baseline = baseline
+    enqueue_event(
+        db,
+        "screening.submitted",
+        "adult_assessment",
+        person.id,
+        key_suffix=assessment["completed_at"],
+    )
 
     try:
         db.commit()
         db.refresh(person)
+        background_tasks.add_task(dispatch_in_background)
 
     except Exception:
         db.rollback()
@@ -807,6 +874,7 @@ def save_adult_baseline(
 @router.post("/adult/hearing-vision")
 def save_adult_hearing_vision(
     payload: AdultHearingVisionRequest,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -835,10 +903,12 @@ def save_adult_hearing_vision(
         )
 
     baseline = dict(person.baseline or {})
-    completed_at = payload.completed_at or datetime.now(timezone.utc).isoformat()
+    received_at = datetime.now(timezone.utc).isoformat()
+    completed_at = payload.completed_at or received_at
     assessment = {
         "responses": payload.responses,
         "completed_at": completed_at,
+        "received_at": received_at,
         "status": "COMPLETED",
         "clinical_score_generated": False,
     }
@@ -852,10 +922,18 @@ def save_adult_hearing_vision(
     baseline["adult_hearing_vision"] = assessment
 
     person.baseline = baseline
+    enqueue_event(
+        db,
+        "screening.submitted",
+        "adult_assessment",
+        person.id,
+        key_suffix=received_at,
+    )
 
     try:
         db.commit()
         db.refresh(person)
+        background_tasks.add_task(dispatch_in_background)
     except Exception:
         db.rollback()
         raise HTTPException(
@@ -1027,11 +1105,25 @@ def adult_screening_history(
 # ADULT CLINICAL REVIEW
 # =========================================================
 
+def _latest_assessment_time(baseline: dict) -> str:
+    times = [
+        (baseline.get(key) or {}).get("completed_at") or ""
+        for key in ("adult_health_assessment", "adult_hearing_vision")
+    ]
+    times.append((baseline.get("adult_hearing_vision") or {}).get("received_at") or "")
+    return max(times)
+
+
 @router.get("/clinician/adult-queue")
 def adult_clinician_queue(
+    status_filter: Literal["all", "pending", "reviewed"] = "all",
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    """
+    `pending` means the person saved an assessment after their last
+    clinician review, or has never been reviewed.
+    """
     require_clinician(current_user)
     people = (
         db.query(Person)
@@ -1053,10 +1145,23 @@ def adult_clinician_queue(
             .order_by(AdultClinicalReview.created_at.desc())
             .first()
         )
+        latest_assessment_at = _latest_assessment_time(baseline)
+        review_time = (
+            latest_review.created_at.isoformat()
+            if latest_review and latest_review.created_at
+            else ""
+        )
+        pending = latest_review is None or latest_assessment_at > review_time
+        if status_filter == "pending" and not pending:
+            continue
+        if status_filter == "reviewed" and pending:
+            continue
         queue.append(
             {
                 "person_id": person.id,
                 "name": person.name,
+                "pending_review": pending,
+                "latest_assessment_at": latest_assessment_at or None,
                 "dob": person.dob,
                 "language": person.language,
                 "baseline": adult_assessment or {},
@@ -1089,6 +1194,7 @@ def adult_clinician_queue(
 def create_adult_clinical_review(
     person_id: int,
     payload: AdultClinicalReviewRequest,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1130,10 +1236,33 @@ def create_adult_clinical_review(
         db.add(referral)
 
     try:
+        db.flush()
+        record_clinical_action(
+            db,
+            current_user,
+            "adult_review.recorded",
+            "adult_clinical_review",
+            review.id,
+            person_id=person.id,
+            details={
+                "decision": payload.decision,
+                "risk": payload.risk,
+                "referral_id": referral.id if referral else None,
+                "referral_specialty": payload.referral_specialty,
+            },
+        )
+        enqueue_event(
+            db,
+            "review.recorded",
+            "adult_clinical_review",
+            review.id,
+            recipient_user_id=person.owner_id,
+        )
         db.commit()
         db.refresh(review)
         if referral:
             db.refresh(referral)
+        background_tasks.add_task(dispatch_in_background)
     except SQLAlchemyError as error:
         db.rollback()
         raise HTTPException(
@@ -1244,6 +1373,7 @@ def get_child_clinician_queue(
 def review_child_screening(
     screening_id: int,
     payload: ChildReviewRequest,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1286,6 +1416,7 @@ def review_child_screening(
     record.clinician_reviewed = True
 
     try:
+        referral = None
         if payload.decision == "REFER":
             referral = Referral(
                 person_id=record.person_id,
@@ -1294,9 +1425,38 @@ def review_child_screening(
                 status="OPEN",
             )
             db.add(referral)
+            db.flush()
 
+        record_clinical_action(
+            db,
+            current_user,
+            "child_review.recorded",
+            "screening",
+            record.id,
+            person_id=record.person_id,
+            details={
+                "decision": payload.decision,
+                "risk": payload.risk,
+                "screening_kind": record.kind,
+                "referral_id": referral.id if referral else None,
+                "referral_specialty": payload.referral_specialty,
+            },
+        )
+        owner_id = (
+            db.query(Person.owner_id)
+            .filter(Person.id == record.person_id)
+            .scalar()
+        )
+        enqueue_event(
+            db,
+            "review.recorded",
+            "screening",
+            record.id,
+            recipient_user_id=owner_id,
+        )
         db.commit()
         db.refresh(record)
+        background_tasks.add_task(dispatch_in_background)
 
     except Exception:
         db.rollback()
@@ -1372,17 +1532,19 @@ def get_referral_tracking(
         Referral.created_at.desc()
     ).all()
 
+    names = dict(
+        db.query(Person.id, Person.name)
+        .filter(Person.id.in_({r.person_id for r in referrals} or {-1}))
+        .all()
+    )
+
     result = []
 
     for referral in referrals:
-        person = db.query(Person).filter(
-            Person.id == referral.person_id
-        ).first()
-
         result.append({
             "id": referral.id,
             "person_id": referral.person_id,
-            "person_name": person.name if person else None,
+            "person_name": names.get(referral.person_id),
             "specialty": referral.specialty,
             "reason": referral.reason,
             "status": referral.status,
@@ -1407,6 +1569,7 @@ def get_referral_tracking(
 def update_referral_status(
     referral_id: int,
     payload: ReferralStatusRequest,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1425,11 +1588,39 @@ def update_referral_status(
             detail="Referral not found.",
         )
 
+    previous_status = referral.status
     referral.status = payload.status
 
     try:
+        if previous_status != payload.status:
+            record_clinical_action(
+                db,
+                current_user,
+                "referral.status_changed",
+                "referral",
+                referral.id,
+                person_id=referral.person_id,
+                details={
+                    "previous_status": previous_status,
+                    "new_status": payload.status,
+                },
+            )
+            owner_id = (
+                db.query(Person.owner_id)
+                .filter(Person.id == referral.person_id)
+                .scalar()
+            )
+            enqueue_event(
+                db,
+                "referral.status_changed",
+                "referral",
+                referral.id,
+                recipient_user_id=owner_id,
+                key_suffix=payload.status,
+            )
         db.commit()
         db.refresh(referral)
+        background_tasks.add_task(dispatch_in_background)
 
     except Exception:
         db.rollback()

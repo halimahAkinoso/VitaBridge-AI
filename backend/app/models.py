@@ -130,3 +130,75 @@ class AIInferenceAudit(Base):
     result_code = Column(String(40), nullable=False)
     explanation = Column(JSON, nullable=False, default=dict)
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class ClinicalAuditLog(Base):
+    """
+    Who did what to which record, for accountability of professional actions.
+    Stores action codes and identifiers only; clinical note text stays in
+    the clinical record and is never copied here.
+    """
+
+    __tablename__ = "clinical_audit_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    actor_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    actor_role = Column(String(30), nullable=False)
+    action = Column(String(60), nullable=False, index=True)
+    entity_type = Column(String(40), nullable=False)
+    entity_id = Column(String(64), nullable=True)
+    person_id = Column(Integer, ForeignKey("persons.id"), nullable=True, index=True)
+    details = Column(JSON, nullable=False, default=dict)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
+
+
+class NotificationPreference(Base):
+    """Opt-in consent for outbound notifications. Absent row = opted out."""
+
+    __tablename__ = "notification_preferences"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, unique=True, index=True)
+    reminders_opt_in = Column(Boolean, nullable=False, default=False)
+    review_updates_opt_in = Column(Boolean, nullable=False, default=False)
+    consent_recorded_at = Column(DateTime(timezone=True), nullable=True)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class NotificationEvent(Base):
+    """
+    Outbox for workflow automation (n8n). `event_key` makes every business
+    event idempotent, so retries and double-clicks never send twice.
+    The payload sent out contains no health information.
+    """
+
+    __tablename__ = "notification_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_key = Column(String(120), nullable=False, unique=True, index=True)
+    event_type = Column(String(60), nullable=False, index=True)
+    recipient_user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    recipient_group = Column(String(40), nullable=True)
+    entity_type = Column(String(40), nullable=False)
+    entity_id = Column(String(64), nullable=False)
+    status = Column(String(30), nullable=False, default="PENDING", index=True)
+    attempts = Column(Integer, nullable=False, default=0)
+    last_error = Column(String(255), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    sent_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class NuraFeedback(Base):
+    """Helpful / not helpful ratings on Nura replies. No message text stored."""
+
+    __tablename__ = "nura_feedback"
+    __table_args__ = (
+        UniqueConstraint("user_id", "reply_id", name="uq_nura_feedback_user_reply"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    reply_id = Column(String(64), nullable=False)
+    rating = Column(String(20), nullable=False)
+    reason = Column(String(40), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)

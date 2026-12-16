@@ -1,8 +1,12 @@
 
+import re
+import threading
+import time
+from collections import defaultdict, deque
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, EmailStr, Field
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -15,6 +19,7 @@ from app.core.security import (
 )
 from app.models import User
 from app.routers.users import get_current_user
+from app.services.clinical_audit import record_clinical_action
 
 router = APIRouter()
 
@@ -23,11 +28,23 @@ router = APIRouter()
 # REQUEST SCHEMAS
 # --------------------------------------------------
 
+def check_new_password(value: str) -> str:
+    """Policy for newly chosen passwords (existing passwords are unaffected)."""
+    if not re.search(r"[A-Za-z]", value) or not re.search(r"[^A-Za-z]", value):
+        raise ValueError(
+            "Password must include at least one letter and at least one "
+            "number or symbol."
+        )
+    return value
+
+
 class RegisterRequest(BaseModel):
     name: str = Field(min_length=2, max_length=150)
     email: EmailStr
     password: str = Field(min_length=12, max_length=128)
     role: Literal["adult", "parent"] = "adult"
+
+    _password_policy = field_validator("password")(check_new_password)
 
 
 class LoginRequest(BaseModel):
@@ -39,6 +56,44 @@ class DoctorCreateRequest(BaseModel):
     name: str = Field(min_length=2, max_length=150)
     email: EmailStr
     password: str = Field(min_length=12, max_length=128)
+
+    _password_policy = field_validator("password")(check_new_password)
+
+
+# --------------------------------------------------
+# LOGIN THROTTLING
+# In-memory, per process: limits password guessing on a single instance.
+# A multi-instance deployment needs a shared store (e.g. Redis) instead.
+# --------------------------------------------------
+
+LOGIN_MAX_FAILURES = 8
+LOGIN_WINDOW_SECONDS = 15 * 60
+_failures: dict[str, deque] = defaultdict(deque)
+_failures_lock = threading.Lock()
+
+
+def _throttle_key(email: str, request: Request) -> str:
+    client = request.client.host if request.client else "unknown"
+    return f"{email}|{client}"
+
+
+def _recent_failures(key: str) -> int:
+    cutoff = time.monotonic() - LOGIN_WINDOW_SECONDS
+    with _failures_lock:
+        attempts = _failures[key]
+        while attempts and attempts[0] < cutoff:
+            attempts.popleft()
+        return len(attempts)
+
+
+def _record_failure(key: str) -> None:
+    with _failures_lock:
+        _failures[key].append(time.monotonic())
+
+
+def _clear_failures(key: str) -> None:
+    with _failures_lock:
+        _failures.pop(key, None)
 
 
 # --------------------------------------------------
@@ -156,6 +211,15 @@ def create_doctor(
 
     try:
         db.add(doctor)
+        db.flush()
+        record_clinical_action(
+            db,
+            current_user,
+            "account.created",
+            "user",
+            doctor.id,
+            details={"created_role": "doctor"},
+        )
         db.commit()
         db.refresh(doctor)
 
@@ -179,9 +243,19 @@ def create_doctor(
 @router.post("/login")
 def login(
     payload: LoginRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     email = str(payload.email).lower().strip()
+    throttle_key = _throttle_key(email, request)
+    if _recent_failures(throttle_key) >= LOGIN_MAX_FAILURES:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                "Too many unsuccessful sign-in attempts. Please wait "
+                "15 minutes and try again."
+            ),
+        )
 
     user = (
         db.query(User)
@@ -190,12 +264,14 @@ def login(
     )
 
     if not user or not user.password_hash:
+        _record_failure(throttle_key)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
         )
 
     if not verify_password(payload.password, user.password_hash):
+        _record_failure(throttle_key)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
@@ -206,6 +282,8 @@ def login(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This account has been deactivated. Contact your administrator.",
         )
+
+    _clear_failures(throttle_key)
 
     if needs_password_rehash(user.password_hash):
         user.password_hash = hash_password(payload.password)

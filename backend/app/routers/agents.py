@@ -1,6 +1,7 @@
 from datetime import date, datetime, timedelta, timezone
 import logging
-from typing import Optional
+from typing import Literal, Optional
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models import (
     AdultClinicalReview,
+    NuraFeedback,
     Person,
     Referral,
     Screening,
@@ -21,6 +23,13 @@ from app.services.agent import build_nura_context
 from app.services.audit import AuditUnavailableError, record_ai_event
 from app.services.clinical_question_planner import build_monitoring_plan
 from app.services.safety import check_red_flags, safety_disclaimer
+from app.services.nura_education import (
+    CLOSING,
+    education_reply,
+    is_personal_question,
+    match_topic,
+)
+from app.services.nura_llm import education_answer
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -1635,6 +1644,8 @@ def chat(
         )
         result = {
             "reply": reply,
+            "reply_id": uuid4().hex,
+            "source": "safety_escalation",
             "urgent_human_support": True,
             "disclaimer": safety_disclaimer(),
         }
@@ -1651,15 +1662,37 @@ def chat(
         )
         return result
 
-    if current_user.role == "adult":
-        overview = _build_overview(person, db)
-        reply = _adult_nura_reply(message, person, db, overview)
-    else:
-        context = _child_nura_context(person, db)
-        reply = _child_nura_reply(message, person, context)
+    language = person.language or "en"
+    reply = None
+    source = "saved_records"
+    # General questions get general education. Questions about the person's
+    # own records always use the grounded rules below.
+    if not is_personal_question(message) and match_topic(message):
+        llm_text = education_answer(
+            message,
+            language,
+            "adult" if current_user.role == "adult" else "child development",
+        )
+        if llm_text:
+            closing = CLOSING["ar" if language == "ar" else "en"]
+            reply = f"{llm_text}\n\n{closing}"
+            source = "language_model"
+        else:
+            reply = education_reply(message, language)
+            source = "education_library"
+
+    if reply is None:
+        if current_user.role == "adult":
+            overview = _build_overview(person, db)
+            reply = _adult_nura_reply(message, person, db, overview)
+        else:
+            context = _child_nura_context(person, db)
+            reply = _child_nura_reply(message, person, context)
 
     result = {
         "reply": reply,
+        "reply_id": uuid4().hex,
+        "source": source,
         "urgent_human_support": False,
         "disclaimer": safety_disclaimer(),
     }
@@ -1670,7 +1703,12 @@ def chat(
         {"person_id": person.id, "message": message},
         result,
         {
-            "method": "context_grounded_template_v1",
+            "method": {
+                "saved_records": "context_grounded_template_v1",
+                "education_library": "curated_education_library_v1",
+                "language_model": "llm_general_education_v1",
+            }[source],
+            "reply_id": result["reply_id"],
             "population": person.type,
             "clinical_result_source": (
                 "clinician_review"
@@ -1771,3 +1809,46 @@ def monitoring_plan(
             "check_in": payload.check_in,
         }
     )
+
+
+class FeedbackRequest(BaseModel):
+    reply_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    rating: Literal["helpful", "not_helpful"]
+    reason: Optional[
+        Literal["incorrect", "unclear", "not_relevant", "unsafe", "other"]
+    ] = None
+
+
+@router.post("/feedback")
+def nura_feedback(
+    payload: FeedbackRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Store a rating only. The message and reply text are never stored."""
+    existing = (
+        db.query(NuraFeedback)
+        .filter(
+            NuraFeedback.user_id == current_user.id,
+            NuraFeedback.reply_id == payload.reply_id,
+        )
+        .first()
+    )
+    if existing:
+        existing.rating = payload.rating
+        existing.reason = payload.reason
+    else:
+        db.add(
+            NuraFeedback(
+                user_id=current_user.id,
+                reply_id=payload.reply_id,
+                rating=payload.rating,
+                reason=payload.reason,
+            )
+        )
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Feedback already recorded.")
+    return {"saved": True, "rating": payload.rating}

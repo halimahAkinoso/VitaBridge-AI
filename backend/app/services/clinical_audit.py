@@ -1,0 +1,69 @@
+"""Accountability trail for professional and administrative actions."""
+from __future__ import annotations
+
+from typing import Any, Optional
+
+from sqlalchemy.orm import Session
+
+from app.models import ClinicalAuditLog, User
+
+# Keys allowed in `details`. Anything else is dropped so free-text notes or
+# other health content can never leak into the audit table by accident.
+ALLOWED_DETAIL_KEYS = {
+    "decision",
+    "risk",
+    "previous_status",
+    "new_status",
+    "referral_id",
+    "referral_specialty",
+    "screening_kind",
+    "created_role",
+    "legacy_endpoint",
+    "category",
+}
+
+
+def record_clinical_action(
+    db: Session,
+    actor: User,
+    action: str,
+    entity_type: str,
+    entity_id: Any,
+    person_id: Optional[int] = None,
+    details: Optional[dict[str, Any]] = None,
+) -> ClinicalAuditLog:
+    """
+    Add an audit row to the current transaction. The caller commits, so the
+    audit entry and the action it describes succeed or fail together.
+    """
+    safe_details = {
+        key: value
+        for key, value in (details or {}).items()
+        if key in ALLOWED_DETAIL_KEYS and value is not None
+    }
+    row = ClinicalAuditLog(
+        actor_id=actor.id,
+        actor_role=actor.role,
+        action=action,
+        entity_type=entity_type,
+        entity_id=None if entity_id is None else str(entity_id),
+        person_id=person_id,
+        details=safe_details,
+    )
+    db.add(row)
+    return row
+
+
+def serialize_audit(row: ClinicalAuditLog, actor_name: Optional[str]) -> dict:
+    return {
+        "id": row.id,
+        "actor_id": row.actor_id,
+        "actor_name": actor_name,
+        "actor_role": row.actor_role,
+        "action": row.action,
+        "entity_type": row.entity_type,
+        "entity_id": row.entity_id,
+        "person_id": row.person_id,
+        "details": row.details or {},
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
