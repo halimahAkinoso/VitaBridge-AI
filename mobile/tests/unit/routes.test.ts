@@ -56,3 +56,14 @@ test('permitted roles are allowed', () => {
   assert.deepEqual(guardRoute('ai-assistant', { isLoading: false, role: 'parent' }), { action: 'allow' });
   assert.deepEqual(guardRoute('settings', { isLoading: false, role: 'doctor' }), { action: 'allow' });
 });
+
+test('clinic staff accounts use the staff workspace and not patient areas', () => {
+  assert.equal(homeFor('staff'), '/doctor/dashboard');
+  assert.deepEqual(guardRoute('doctor', { isLoading: false, role: 'staff' }), { action: 'allow' });
+  for (const segment of ['adult', 'child', 'clinics', 'admin', 'passport']) {
+    assert.deepEqual(guardRoute(segment, { isLoading: false, role: 'staff' }), {
+      action: 'redirect',
+      to: '/doctor/dashboard',
+    });
+  }
+});

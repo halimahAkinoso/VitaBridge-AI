@@ -145,7 +145,13 @@ export default function Login() {
             onPress={() => router.push('/onboarding')}
           />
         </View>
-      ) : null}
+      ) : (
+        <Button
+          label="New clinic staff? Join with a staff code"
+          variant="ghost"
+          onPress={() => router.push('/(auth)/join-staff')}
+        />
+      )}
     </Page>
   );
 }

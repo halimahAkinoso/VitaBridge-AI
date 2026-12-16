@@ -13,6 +13,7 @@
     "src/lib/errors.ts",
     "src/lib/validation.ts",
     "src/lib/format.ts",
+    "src/lib/permissions.ts",
     "src/auth/routes.ts",
     "tests/unit/**/*.ts"
   ]

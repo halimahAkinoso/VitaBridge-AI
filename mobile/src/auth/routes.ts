@@ -3,7 +3,10 @@
  * lands after sign-in. Pure data so it can be unit tested.
  */
 
-export type Role = 'adult' | 'parent' | 'doctor' | 'technician' | 'admin';
+/** doctor: a healthcare professional account created by a platform
+ * administrator. staff: any clinic staff account created with a clinic's
+ * invitation code. What either can do depends on their clinic memberships. */
+export type Role = 'adult' | 'parent' | 'doctor' | 'staff' | 'technician' | 'admin';
 
 /** Route segments anyone can open without signing in. */
 export const PUBLIC_SEGMENTS = new Set(['', 'welcome', 'onboarding', '(auth)', 'index']);
@@ -11,14 +14,14 @@ export const PUBLIC_SEGMENTS = new Set(['', 'welcome', 'onboarding', '(auth)', '
 export const SEGMENT_ROLES: Record<string, Role[]> = {
   adult: ['adult'],
   child: ['parent'],
-  screening: ['parent', 'adult', 'doctor'],
+  screening: ['parent', 'adult', 'doctor', 'staff'],
   'ai-assistant': ['adult', 'parent'],
   passport: ['adult', 'parent'],
   clinics: ['adult', 'parent'],
-  settings: ['adult', 'parent', 'doctor', 'admin', 'technician'],
-  // Patient records: healthcare professionals only. Platform administrators
-  // manage clinics and staff but do not see records.
-  doctor: ['doctor'],
+  settings: ['adult', 'parent', 'doctor', 'staff', 'admin', 'technician'],
+  // Clinic staff area. Each screen also checks the member's permissions in
+  // the clinic; platform administrators manage clinics but see no records.
+  doctor: ['doctor', 'staff'],
   admin: ['admin'],
 };
 
@@ -29,6 +32,7 @@ export function homeFor(role: Role | undefined, profileComplete = true): string 
     case 'parent':
       return profileComplete ? '/child/dashboard' : '/child/profile';
     case 'doctor':
+    case 'staff':
       return '/doctor/dashboard';
     case 'admin':
       return '/admin/dashboard';

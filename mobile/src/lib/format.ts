@@ -45,7 +45,14 @@ const ACTION_LABEL: Record<string, string> = {
   'clinic_referral.created': 'Referred a patient to another clinic',
   'clinic_referral.accepted': 'Accepted a referral from another clinic',
   'clinic_referral.declined': 'Declined a referral from another clinic',
-  'guardian.verified': "Verified a child's guardian",
+  'guardian.verified': "Recorded an in-person check of a child's guardian",
+  'guardian.verification_revoked': 'Withdrew a guardian check',
+  'clinic.member_suspended': 'Suspended a clinic member',
+  'clinic.member_joined': 'Joined a clinic with a staff code',
+  'clinic.member_approved': 'Approved a clinic member',
+  'clinic.member_rejected': 'Did not approve a clinic member',
+  'invitation.regenerated': 'Replaced a clinic code with a new one',
+  'clinic_link.scope_changed': 'Allowed a clinic to see the full history',
 };
 
 export function auditActionLabel(action: string): string {

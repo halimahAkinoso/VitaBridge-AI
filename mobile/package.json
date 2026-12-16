@@ -8,8 +8,10 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test:unit": "tsc -p tsconfig.unit.json && node --test .unit-build/tests/unit/validation.test.js .unit-build/tests/unit/errors.test.js .unit-build/tests/unit/routes.test.js .unit-build/tests/unit/format.test.js",
-    "test": "npm run typecheck && npm run test:unit"
+    "test:unit": "tsc -p tsconfig.unit.json && node --test .unit-build/tests/unit/validation.test.js .unit-build/tests/unit/errors.test.js .unit-build/tests/unit/routes.test.js .unit-build/tests/unit/format.test.js .unit-build/tests/unit/permissions.test.js",
+    "test:components": "jest",
+    "lint:text": "node scripts/check-raw-text.js",
+    "test": "npm run typecheck && npm run test:unit && npm run test:components"
   },
   "dependencies": {
     "@expo/vector-icons": "^14.0.3",
@@ -36,6 +38,11 @@
   },
   "devDependencies": {
     "@babel/core": "^7.24.0",
+    "@types/jest": "^29.5.14",
+    "@types/react-test-renderer": "^18.0.7",
+    "jest": "^29.7.0",
+    "jest-expo": "~51.0.4",
+    "react-test-renderer": "^18.2.0",
     "typescript": "~5.3.3"
   }
 }

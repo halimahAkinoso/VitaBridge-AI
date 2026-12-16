@@ -70,6 +70,17 @@ export const STATUS: Record<string, StatusDef> = {
   EXPIRED: { label: 'Expired', tone: 'neutral', icon: 'timer-sand-complete' },
   VERIFIED_BY_CLINIC: { label: 'Guardian verified', tone: 'success', icon: 'shield-check' },
   SELF_DECLARED: { label: 'Guardian self-declared', tone: 'neutral', icon: 'account-check-outline' },
+  // Staff memberships and staff codes
+  PENDING_APPROVAL: { label: 'Waiting for approval', tone: 'warning', icon: 'account-clock-outline' },
+  SUSPENDED: { label: 'Suspended', tone: 'danger', icon: 'account-cancel-outline' },
+  REMOVED: { label: 'Removed', tone: 'neutral', icon: 'account-remove-outline' },
+  REJECTED: { label: 'Not approved', tone: 'neutral', icon: 'account-cancel-outline' },
+  REDEEMED: { label: 'Used, waiting for approval', tone: 'warning', icon: 'account-clock-outline' },
+  APPROVED: { label: 'Approved', tone: 'success', icon: 'account-check-outline' },
+  VERIFIED: { label: 'Verified', tone: 'success', icon: 'shield-check' },
+  // How much of a record a clinic sees
+  FULL: { label: 'Full history', tone: 'info', icon: 'folder-account-outline' },
+  REFERRAL: { label: 'Referral only', tone: 'warning', icon: 'folder-key-outline' },
 };
 
 export function statusFor(code: string | null | undefined): StatusDef {

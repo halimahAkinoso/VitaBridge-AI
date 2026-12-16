@@ -80,7 +80,8 @@ export default function ReferToClinic() {
       <Page header={header}>
         <Banner tone="success" title="Referral sent">
           {ref.to_clinic_name} can now see that {ref.person_name} has been referred, with your
-          reason. They will see the records only if they accept.
+          reason. If they accept, they see only the latest screening you can see and anything recorded
+          afterwards, not the full history, unless the patient or guardian allows it.
         </Banner>
         <Button label="Back to clinic patients" onPress={() => router.replace('/doctor/clinics')} />
       </Page>

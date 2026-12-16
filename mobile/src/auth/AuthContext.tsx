@@ -18,6 +18,7 @@ import {
   setUnauthorizedHandler,
 } from '../api';
 import { clearAllDrafts } from '../lib/drafts';
+import { resetClinicContext } from '../store/clinicContextStore';
 import { getToken, removeToken, saveToken } from './tokenStorage';
 import type { Role } from './routes';
 
@@ -67,6 +68,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       console.error('Unable to remove saved authentication token:', error);
     }
     clearAuthToken();
+    resetClinicContext();
     tokenRef.current = null;
     setToken(null);
     setUser(null);

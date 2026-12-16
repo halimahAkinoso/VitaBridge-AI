@@ -15,6 +15,17 @@ export const setAuthToken = (token: string | null) => {
 
 export const getAuthToken = () => authToken;
 
+// The clinic a staff member is acting in ("switching clinics"). Sent as
+// X-Clinic-Id so the server applies only that clinic's membership. Null:
+// all of the user's clinics apply.
+let activeClinicId: number | null = null;
+
+export const setActiveClinicId = (clinicId: number | null) => {
+  activeClinicId = clinicId;
+};
+
+export const getActiveClinicId = () => activeClinicId;
+
 export const clearAuthToken = () => {
   authToken = null;
 };
@@ -47,6 +58,9 @@ api.interceptors.request.use(async (config) => {
     if (token && !isPublicEndpoint) {
       config.headers.Authorization = `Bearer ${token}`;
       authToken = token;
+    }
+    if (activeClinicId !== null && !isPublicEndpoint) {
+      config.headers['X-Clinic-Id'] = String(activeClinicId);
     }
   } catch (error) {
     console.error('Unable to retrieve authentication token:', error);
@@ -94,6 +108,14 @@ export const login = (email: string, password: string) =>
 
 export const register = (payload: Record<string, unknown>) =>
   api.post('/auth/register', payload);
+
+/** A new staff member creates their account with a clinic's invitation code. */
+export const registerStaff = (payload: {
+  name: string;
+  email: string;
+  password: string;
+  invitation_code: string;
+}) => api.post('/auth/register-staff', payload);
 
 // --------------------------------------
 // ADMINISTRATOR
@@ -383,12 +405,25 @@ export const getNotificationOutbox = () => api.get('/notifications/outbox');
 // CHILDREN (guardian accounts)
 // --------------------------------------
 
+/**
+ * SELF_DECLARED: what the guardian told us. VERIFIED_BY_CLINIC: a clinic's
+ * staff member recorded that they checked the guardian in person.
+ * VitaBridge itself does not check identity documents.
+ */
 export type GuardianVerification =
-  | { status: 'SELF_DECLARED' }
+  | {
+      status: 'SELF_DECLARED';
+      self_declared?: { guardian_name: string | null; relationship: string | null; declared_at: string | null };
+    }
   | {
       status: 'VERIFIED_BY_CLINIC';
+      verification_id?: number;
+      clinic_id?: number;
       clinic_name: string;
+      guardian_name?: string | null;
+      relationship?: string | null;
       method: string;
+      verified_by_name?: string | null;
       verified_at: string;
     };
 
@@ -425,6 +460,8 @@ export type ClinicLink = {
   clinic_location: string | null;
   status: 'ACTIVE' | 'ENDED';
   source: string;
+  /** REFERRAL: the clinic sees only what was shared with a referral and later records. */
+  access_scope?: AccessScope;
   since: string | null;
   ended_at: string | null;
 };
@@ -439,9 +476,11 @@ export type ClinicReferralSummary = {
   from_clinic_name: string | null;
   to_clinic_id: number;
   to_clinic_name: string | null;
-  reason?: string;
+  /** Clinical: null for staff without record access. */
+  reason?: string | null;
   specialty: string | null;
   status: 'PENDING' | 'ACCEPTED' | 'DECLINED';
+  shared_screening_count?: number;
   created_at: string | null;
   decided_at: string | null;
 };
@@ -487,17 +526,68 @@ export const declineClinicRequest = (invitationId: number) =>
 export const endClinicLink = (linkId: number) =>
   api.post(`/clinics/links/${linkId}/end`);
 
+/** Let a clinic that received a referral see the profile's full history. */
+export const allowFullHistory = (linkId: number) =>
+  api.post<{ status: string; access_scope: 'FULL' }>(`/clinics/links/${linkId}/full-access`, {
+    consent: true,
+  });
+
 // --------------------------------------
 // CLINICS: professional and administrator side
 // --------------------------------------
+
+export type AccessScope = 'FULL' | 'REFERRAL';
+
+export type StaffTitle =
+  | 'CLINIC_ADMIN'
+  | 'DOCTOR'
+  | 'NURSE'
+  | 'SPECIALIST'
+  | 'RECEPTIONIST'
+  | 'SCREENING_ASSISTANT';
+
+export type Permission =
+  | 'patients.view_directory'
+  | 'patients.register'
+  | 'patients.discharge'
+  | 'guardians.verify'
+  | 'records.view'
+  | 'reviews.decide'
+  | 'referrals.create'
+  | 'followup.manage'
+  | 'screening.conduct'
+  | 'clinic_referrals.decide'
+  | 'members.manage'
+  | 'audit.view';
+
+export type MembershipStatus = 'ACTIVE' | 'PENDING_APPROVAL' | 'SUSPENDED' | 'REMOVED' | 'REJECTED';
 
 export type Clinic = {
   id: number;
   name: string;
   location: string | null;
   is_active: boolean;
-  my_role?: 'CLINICIAN' | 'CLINIC_ADMIN';
+  /** Same as my_title (kept for older screens). */
+  my_role?: StaffTitle;
+  my_title?: StaffTitle;
+  my_title_label?: string;
+  my_permissions?: Permission[];
+  my_status?: MembershipStatus;
+  my_specialty?: string | null;
   member_count?: number;
+};
+
+export type PermissionCatalogue = {
+  permissions: Array<{ key: Permission; label: string; clinical: boolean }>;
+  titles: Array<{
+    key: StaffTitle;
+    label: string;
+    clinical: boolean;
+    defaults: Permission[];
+    allowed: Permission[];
+  }>;
+  delivery_channels: string[];
+  available_channels: string[];
 };
 
 export type ClinicPatient = {
@@ -508,6 +598,7 @@ export type ClinicPatient = {
   linked_since: string | null;
   source: string;
   consent_basis: string;
+  access_scope?: AccessScope;
   claimed: boolean;
   guardian_verification: GuardianVerification | null;
 };
@@ -516,22 +607,51 @@ export type ClinicMember = {
   user_id: number;
   name: string;
   email: string;
-  role: 'CLINICIAN' | 'CLINIC_ADMIN';
+  role: StaffTitle;
+  title: StaffTitle;
+  title_label: string;
+  clinical: boolean;
+  permissions: Permission[];
+  custom_permissions: boolean;
+  specialty: string | null;
+  status: MembershipStatus;
   is_active: boolean;
+  approved_by_name: string | null;
+  approved_at: string | null;
+  joined_by_invitation: boolean;
 };
 
 export type ClinicInvitationSummary = {
   id: number;
-  kind: 'CLAIM_PROFILE' | 'CONNECT';
+  kind: 'CLAIM_PROFILE' | 'CONNECT' | 'STAFF_JOIN';
   profile_type: 'adult' | 'child' | null;
   person_name: string | null;
   addressed: boolean;
   status: string;
+  delivery_channel: string | null;
   created_at: string | null;
   expires_at: string | null;
+  created_by_name: string | null;
+  issued_by_name: string | null;
+  issued_at: string | null;
+  used_by_name: string | null;
+  used_at: string | null;
+  approved_by_name: string | null;
+  approved_at: string | null;
+  regenerated_from_id: number | null;
+  title?: StaffTitle;
+  title_label?: string;
+  permissions?: Permission[];
+  specialty?: string | null;
+  invitee_email?: string | null;
 };
 
-export const getClinics = () => api.get<{ clinics: Clinic[] }>('/clinics');
+export const getClinics = (includeInactive = false) =>
+  api.get<{ clinics: Clinic[] }>('/clinics', {
+    params: includeInactive ? { include_inactive: true } : {},
+  });
+
+export const getPermissionCatalogue = () => api.get<PermissionCatalogue>('/clinics/permissions');
 
 export const getClinicDirectory = () =>
   api.get<{ clinics: Clinic[] }>('/clinics/directory');
@@ -549,14 +669,104 @@ export const getClinicMembers = (clinicId: number) =>
 
 export const addClinicMember = (
   clinicId: number,
-  payload: { email: string; role: 'CLINICIAN' | 'CLINIC_ADMIN' }
+  payload: {
+    email: string;
+    role: StaffTitle;
+    permissions?: Permission[];
+    specialty?: string;
+    credentials_confirmed?: boolean;
+  }
 ) => api.post(`/clinics/${clinicId}/members`, payload);
 
 export const updateClinicMember = (
   clinicId: number,
   userId: number,
-  payload: { role?: 'CLINICIAN' | 'CLINIC_ADMIN'; is_active?: boolean }
-) => api.patch(`/clinics/${clinicId}/members/${userId}`, payload);
+  payload: {
+    role?: StaffTitle;
+    permissions?: Permission[];
+    specialty?: string;
+    status?: 'ACTIVE' | 'SUSPENDED' | 'REMOVED';
+    credentials_confirmed?: boolean;
+  }
+) => api.patch<ClinicMember>(`/clinics/${clinicId}/members/${userId}`, payload);
+
+export const approveClinicMember = (clinicId: number, userId: number, credentialsConfirmed: boolean) =>
+  api.post<ClinicMember>(`/clinics/${clinicId}/members/${userId}/approve`, {
+    credentials_confirmed: credentialsConfirmed,
+  });
+
+export const rejectClinicMember = (clinicId: number, userId: number) =>
+  api.post<ClinicMember>(`/clinics/${clinicId}/members/${userId}/reject`);
+
+export type IssuedCode = ClinicInvitationSummary & { code: string | null; message: string };
+
+export const createStaffInvitation = (
+  clinicId: number,
+  payload: {
+    title: StaffTitle;
+    permissions?: Permission[];
+    specialty?: string;
+    invitee_email?: string;
+    delivery_channel?: 'IN_PERSON';
+  }
+) => api.post<IssuedCode>(`/clinics/${clinicId}/staff-invitations`, payload);
+
+/** An existing staff account joins another clinic (same account). */
+export const redeemStaffCode = (code: string) =>
+  api.post<{ status: 'PENDING_APPROVAL'; clinic: Clinic; message: string }>(
+    '/clinics/staff-invitations/redeem',
+    { code }
+  );
+
+export const regenerateClinicInvitation = (clinicId: number, invitationId: number) =>
+  api.post<IssuedCode>(`/clinics/${clinicId}/invitations/${invitationId}/regenerate`, {});
+
+export type GuardianVerificationRecord = {
+  id: number;
+  status: 'VERIFIED' | 'REVOKED';
+  guardian_name: string | null;
+  relationship: string | null;
+  method: string;
+  clinic_id: number;
+  clinic_name: string | null;
+  verified_by_name: string | null;
+  verified_at: string | null;
+  revoked_by_name: string | null;
+  revoked_at: string | null;
+  notes: string | null;
+  applies_to_current_guardian: boolean;
+};
+
+export const getGuardianVerifications = (clinicId: number, personId: number) =>
+  api.get<{ current: GuardianVerification; records: GuardianVerificationRecord[] }>(
+    `/clinics/${clinicId}/patients/${personId}/guardian-verifications`
+  );
+
+export const revokeGuardianVerification = (
+  clinicId: number,
+  personId: number,
+  verificationId: number,
+  reason?: string
+) =>
+  api.post(
+    `/clinics/${clinicId}/patients/${personId}/guardian-verifications/${verificationId}/revoke`,
+    reason ? { reason } : {}
+  );
+
+export type ClinicAuditEntry = {
+  id: number;
+  actor_name: string | null;
+  actor_role: string;
+  action: string;
+  entity_type: string;
+  person_id: number | null;
+  clinic_id: number | null;
+  details: Record<string, unknown>;
+  created_at: string | null;
+};
+
+export const getClinicAuditLog = (clinicId: number, limit = 100) =>
+  api.get<{ entries: ClinicAuditEntry[] }>(`/clinics/${clinicId}/audit-log`, { params: { limit } });
 
 export const getClinicPatients = (clinicId: number, q?: string) =>
   api.get<{ count: number; patients: ClinicPatient[] }>(`/clinics/${clinicId}/patients`, {
@@ -581,7 +791,13 @@ export const reissueClaimCode = (clinicId: number, personId: number) =>
 export const verifyGuardian = (
   clinicId: number,
   personId: number,
-  payload: { method: 'IN_PERSON_ID_CHECK' | 'DOCUMENT_REVIEW'; confirmed: boolean }
+  payload: {
+    method: 'IN_PERSON_ID_CHECK' | 'DOCUMENT_REVIEW';
+    confirmed: boolean;
+    guardian_name?: string;
+    relationship?: string;
+    notes?: string;
+  }
 ) => api.post(`/clinics/${clinicId}/patients/${personId}/guardian-verification`, payload);
 
 export const endClinicPatient = (clinicId: number, personId: number) =>
@@ -610,6 +826,8 @@ export const createClinicReferral = (
     reason: string;
     specialty?: string;
     consent_attested: boolean;
+    /** Omit: the latest screening you can see. Empty: none. */
+    share_screening_ids?: number[];
   }
 ) => api.post<ClinicReferralSummary>(`/clinics/${clinicId}/referrals`, payload);
 

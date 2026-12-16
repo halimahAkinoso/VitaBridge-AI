@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Weekend Whirl</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&family=Nunito:wght@500;600;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="hero">
+        <div>
+          <p class="eyebrow">THE FAMILY WEEKEND PLANNER</p>
+          <h1>What are we doing<br />this weekend?</h1>
+          <p class="subtitle">Rank your favorites, then let the fun begin.</p>
+        </div>
+        <div class="confetti-mark" aria-hidden="true">✦</div>
+      </header>
+
+      <section class="activities-section" aria-labelledby="activity-heading">
+        <div class="section-heading">
+          <div>
+            <p class="step">1 · EXPLORE</p>
+            <h2 id="activity-heading">Pick a possibility</h2>
+          </div>
+          <button class="text-button" id="editActivities">✎ Edit activity details</button>
+        </div>
+        <div id="activityCards" class="activity-grid"></div>
+      </section>
+
+      <section class="decision-section" aria-labelledby="vote-heading">
+        <div class="section-heading">
+          <div>
+            <p class="step">2 · VOTE</p>
+            <h2 id="vote-heading">Add your ranking</h2>
+          </div>
+          <p class="tiny-note">Rank 1st, 2nd, and 3rd</p>
+        </div>
+        <form id="voteForm" class="vote-card">
+          <label class="name-field">
+            <span>Your name</span>
+            <input id="voterName" required maxlength="30" placeholder="e.g. Sam" autocomplete="name" />
+          </label>
+          <div id="rankingFields" class="ranking-fields"></div>
+          <button class="primary-button" type="submit">Add my vote <span>→</span></button>
+        </form>
+        <div id="votesSummary" class="votes-summary" aria-live="polite"></div>
+      </section>
+
+      <section class="choose-section" aria-labelledby="choose-heading">
+        <div>
+          <p class="step">3 · DECIDE</p>
+          <h2 id="choose-heading">Ready for the reveal?</h2>
+          <p>Use everyone’s rankings, or leave it to chance.</p>
+        </div>
+        <div class="choose-actions">
+          <button id="chooseWinner" class="primary-button">Choose from votes <span>★</span></button>
+          <button id="randomPick" class="secondary-button">Surprise us! <span>🎲</span></button>
+        </div>
+      </section>
+    </main>
+
+    <dialog id="resultDialog" class="result-dialog">
+      <button class="dialog-close" aria-label="Close">×</button>
+      <div id="resultIcon" class="result-icon"></div>
+      <p class="eyebrow">WEEKEND DECISION</p>
+      <h2 id="resultTitle"></h2>
+      <p id="resultText"></p>
+      <button class="primary-button dialog-button">Sounds fun! <span>✦</span></button>
+    </dialog>
+
+    <dialog id="editDialog" class="edit-dialog">
+      <button class="dialog-close" aria-label="Close">×</button>
+      <p class="eyebrow">MAKE IT YOURS</p>
+      <h2>Edit activity details</h2>
+      <form id="editForm" class="edit-form"></form>
+      <button form="editForm" class="primary-button dialog-button" type="submit">Save changes <span>✓</span></button>
+    </dialog>
+
+    <template id="activityTemplate">
+      <article class="activity-card">
+        <div class="art"><span class="art-emoji"></span><span class="art-sparkle">✦</span></div>
+        <div class="activity-content">
+          <h3></h3>
+          <div class="details"></div>
+        </div>
+      </article>
+    </template>
+    <script src="app.js"></script>
+  </body>
+</html>

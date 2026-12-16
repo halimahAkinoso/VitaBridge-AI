@@ -26,6 +26,7 @@ const ROLE_LABEL: Record<string, string> = {
   adult: 'Adult brain health',
   parent: 'Parent or caregiver',
   doctor: 'Healthcare professional',
+  staff: 'Clinic staff',
   admin: 'Administrator',
   technician: 'Technician',
 };

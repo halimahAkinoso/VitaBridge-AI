@@ -97,6 +97,11 @@ export default function ClinicReferrals() {
                 {ref.reason}
               </AppText>
             ) : null}
+            {typeof ref.shared_screening_count === 'number' ? (
+              <AppText variant="caption" tone="muted">
+                {`Shares ${ref.shared_screening_count} screening${ref.shared_screening_count === 1 ? '' : 's'} and later records, not the full history.`}
+              </AppText>
+            ) : null}
             {ref.status === 'PENDING' ? (
               <StatusBadge status="PENDING" label="Waiting for a decision" />
             ) : (

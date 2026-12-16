@@ -7,6 +7,7 @@ import {
   ClinicLink,
   MyClinicsOverview,
   acceptClinicRequest,
+  allowFullHistory,
   declineClinicRequest,
   endClinicLink,
   getMyClinics,
@@ -265,18 +266,41 @@ function RequestCard({
   );
 }
 
-function LinkRow({ link, onEnd }: { link: ClinicLink; onEnd: (link: ClinicLink) => void }) {
+function LinkRow({
+  link,
+  onEnd,
+  onAllowFull,
+}: {
+  link: ClinicLink;
+  onEnd: (link: ClinicLink) => void;
+  onAllowFull: (link: ClinicLink) => void;
+}) {
   const active = link.status === 'ACTIVE';
+  const referralOnly = active && link.access_scope === 'REFERRAL';
   return (
-    <View style={[styles.link, !active && styles.linkEnded]}>
+    <View style={[styles.link, !active && styles.linkEnded, referralOnly && styles.linkStacked]}>
       <View style={styles.linkText}>
         <AppText variant="bodyStrong">{link.clinic_name}</AppText>
         <AppText variant="caption" tone="muted">
           {linkSourceLabel(link.source)} · {active ? `since ${formatDate(link.since)}` : `ended ${formatDate(link.ended_at)}`}
         </AppText>
+        {referralOnly ? (
+          <>
+            <StatusBadge status="REFERRAL" />
+            <AppText variant="caption" tone="muted">
+              This clinic sees only what was shared with the referral and anything recorded since,
+              not the earlier history.
+            </AppText>
+          </>
+        ) : null}
       </View>
       {active ? (
-        <Button label="End" variant="ghost" icon="link-variant-off" onPress={() => onEnd(link)} />
+        <View style={styles.linkActions}>
+          {referralOnly ? (
+            <Button label="Allow full history" variant="ghost" icon="folder-account-outline" onPress={() => onAllowFull(link)} />
+          ) : null}
+          <Button label="End" variant="ghost" icon="link-variant-off" onPress={() => onEnd(link)} />
+        </View>
       ) : (
         <StatusBadge status="ENDED" />
       )}
@@ -290,6 +314,14 @@ export default function ClinicsScreen() {
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: ['my-clinics'], queryFn: async () => (await getMyClinics()).data });
   const [ending, setEnding] = useState<ClinicLink | null>(null);
+  const [widening, setWidening] = useState<ClinicLink | null>(null);
+  const fullMutation = useMutation({
+    mutationFn: (link: ClinicLink) => allowFullHistory(link.link_id),
+    onSuccess: () => {
+      setWidening(null);
+      queryClient.invalidateQueries({ queryKey: ['my-clinics'] });
+    },
+  });
   const endMutation = useMutation({
     mutationFn: (link: ClinicLink) => endClinicLink(link.link_id),
     onSuccess: () => {
@@ -360,7 +392,9 @@ export default function ClinicsScreen() {
               {profile.clinics.length === 0 ? (
                 <AppText tone="muted">Not connected to any clinic.</AppText>
               ) : (
-                profile.clinics.map((link) => <LinkRow key={link.link_id} link={link} onEnd={setEnding} />)
+                profile.clinics.map((link) => (
+                  <LinkRow key={link.link_id} link={link} onEnd={setEnding} onAllowFull={setWidening} />
+                ))
               )}
             </Card>
           ))
@@ -368,7 +402,10 @@ export default function ClinicsScreen() {
       </Section>
 
       {overview.referrals.length ? (
-        <Section title="Referrals between clinics" description="The receiving clinic sees records only after it accepts.">
+        <Section
+          title="Referrals between clinics"
+          description="The receiving clinic sees records only after it accepts, and then only what was shared with the referral unless you allow the full history."
+        >
           {overview.referrals.map((ref) => (
             <Card key={ref.id}>
               <AppText variant="bodyStrong">{ref.person_name}</AppText>
@@ -405,6 +442,20 @@ export default function ClinicsScreen() {
         onCancel={() => setEnding(null)}
       />
       {endMutation.isError ? <Banner tone="danger">{errorMessage(endMutation.error)}</Banner> : null}
+      <ConfirmDialog
+        visible={widening !== null}
+        title="Share the full history?"
+        message={
+          widening
+            ? `${widening.clinic_name} will be able to see all saved screenings and reviews for this profile, including those from before the referral. You can end the connection at any time.`
+            : ''
+        }
+        confirmLabel="Share full history"
+        loading={fullMutation.isPending}
+        onConfirm={() => widening && fullMutation.mutate(widening)}
+        onCancel={() => setWidening(null)}
+      />
+      {fullMutation.isError ? <Banner tone="danger">{errorMessage(fullMutation.error)}</Banner> : null}
     </Page>
   );
 }
@@ -421,4 +472,7 @@ const styles = StyleSheet.create({
   },
   linkEnded: { opacity: 0.7 },
   linkText: { flex: 1, gap: 2 },
+  // Referral-only links have two actions and an explanation: stack them.
+  linkStacked: { flexDirection: 'column', alignItems: 'stretch' },
+  linkActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
 });

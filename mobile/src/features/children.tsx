@@ -56,8 +56,12 @@ export function GuardianStatus({ child }: { child: Pick<ChildProfile, 'guardian_
       />
       <AppText variant="caption" tone={verified ? 'success' : 'muted'}>
         {verified && child.guardian_verification?.status === 'VERIFIED_BY_CLINIC'
-          ? `Guardian verified by ${child.guardian_verification.clinic_name}`
-          : 'Guardian self-declared'}
+          ? `Guardian checked in person by ${
+              child.guardian_verification.verified_by_name
+                ? `${child.guardian_verification.verified_by_name}, `
+                : ''
+            }${child.guardian_verification.clinic_name}`
+          : 'Guardian details self-declared (not checked by a clinic)'}
       </AppText>
     </View>
   );
