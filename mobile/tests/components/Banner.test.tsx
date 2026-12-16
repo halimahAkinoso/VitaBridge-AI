@@ -86,11 +86,17 @@ describe('Banner', () => {
 
   test('the check detects a raw string outside Text', () => {
     // Control: proves the helper above would catch the original bug.
-    const tree = render(
-      <View>
-        {'raw'}
-      </View>
-    );
-    expect(strings(tree)).toEqual([{ text: 'raw', inText: false }]);
+    // react-native-web logs an error for this on purpose; keep it out of the output.
+    const quiet = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const tree = render(
+        <View>
+          {'raw'}
+        </View>
+      );
+      expect(strings(tree)).toEqual([{ text: 'raw', inText: false }]);
+    } finally {
+      quiet.mockRestore();
+    }
   });
 });
