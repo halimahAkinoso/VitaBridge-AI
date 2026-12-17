@@ -293,15 +293,6 @@ export const getDoctorDashboard = () =>
 export const getDoctorScreening = (screeningId: number) =>
   api.get(`/doctor/screening/${screeningId}`);
 
-export const submitDoctorReview = (
-  screeningId: number,
-  payload: {
-    decision: string;
-    note: string;
-  }
-) =>
-  api.post(`/doctor/review/${screeningId}`, payload);
-
 // --------------------------------------
 // NOTIFICATIONS
 // --------------------------------------

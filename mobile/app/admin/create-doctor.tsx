@@ -1,193 +1,114 @@
-
 import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  Pressable,
-  StyleSheet,
-  Alert,
-  ScrollView,
-  ActivityIndicator,
-} from 'react-native';
-import { useRouter } from 'expo-router';
+import { router } from 'expo-router';
+
 import { createDoctorAccount } from '../../src/api';
+import { errorMessage } from '../../src/lib/errors';
+import { passwordChecks } from '../../src/lib/validation';
+import { AppText, Banner, Button, Card, Page, ScreenHeader, TextField } from '../../src/ui';
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function CreateDoctorScreen() {
-  const router = useRouter();
-
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [failure, setFailure] = useState('');
+  const [created, setCreated] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const handleCreateDoctor = async () => {
-    if (!name.trim() || !email.trim() || !password) {
-      Alert.alert('Required fields', 'Please complete all fields.');
-      return;
-    }
-
-    if (password.length < 12) {
-      Alert.alert(
-        'Weak password',
-        'Password must contain at least 12 characters.'
-      );
-      return;
-    }
+  const submit = async () => {
+    const next: Record<string, string> = {};
+    if (name.trim().length < 2) next.name = "Enter the professional's full name.";
+    if (!EMAIL.test(email.trim())) next.email = 'Enter a valid email address.';
+    const unmet = passwordChecks(password).filter((check) => !check.ok);
+    if (unmet.length) next.password = `Password needs: ${unmet.map((c) => c.label.toLowerCase()).join(', ')}.`;
+    setErrors(next);
+    setFailure('');
+    if (Object.keys(next).length) return;
 
     try {
       setLoading(true);
-
       await createDoctorAccount({
         name: name.trim(),
         email: email.trim().toLowerCase(),
         password,
       });
-
-      Alert.alert(
-        'Success',
-        'Doctor account created successfully.',
-        [
-          {
-            text: 'OK',
-            onPress: () => router.replace('/admin/dashboard'),
-          },
-        ]
-      );
-    } catch (error: any) {
-      const message =
-        error?.response?.data?.detail ||
-        'Unable to create doctor account. Please try again.';
-
-      Alert.alert('Account creation failed', String(message));
+      setCreated(name.trim());
+      setName('');
+      setEmail('');
+      setPassword('');
+    } catch (error) {
+      setFailure(errorMessage(error, 'Unable to create the account. Please try again.'));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <ScrollView style={styles.container}>
-      <Text style={styles.heading}>Create Doctor Account</Text>
+    <Page
+      header={
+        <ScreenHeader
+          title="Create professional account"
+          subtitle="Register a new healthcare practitioner"
+          fallbackHref="/admin/dashboard"
+        />
+      }
+    >
+      {created ? (
+        <Banner tone="success" title="Account created">
+          {created} can now sign in through Practitioner Access with the temporary password you
+          set. Share it with them in person or by another secure route.
+        </Banner>
+      ) : null}
 
-      <Text style={styles.subtitle}>
-        Register a new healthcare practitioner.
-      </Text>
-
-      <View style={styles.form}>
-        <Text style={styles.label}>Doctor's full name</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="Enter full name"
+      <Card>
+        <TextField
+          label="Full name"
+          required
           value={name}
           onChangeText={setName}
           autoCapitalize="words"
+          error={errors.name}
         />
-
-        <Text style={styles.label}>Email address</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="Enter email address"
+        <TextField
+          label="Email address"
+          required
           value={email}
           onChangeText={setEmail}
           keyboardType="email-address"
           autoCapitalize="none"
+          autoCorrect={false}
+          error={errors.email}
         />
-
-        <Text style={styles.label}>Temporary password</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="Minimum 12 characters"
+        <TextField
+          label="Temporary password"
+          required
+          hint="At least 12 characters, with a letter and a number or symbol."
           value={password}
           onChangeText={setPassword}
           secureTextEntry
+          secureToggle
+          error={errors.password}
         />
+        {failure ? <Banner tone="danger">{failure}</Banner> : null}
+        <Button
+          label="Create account"
+          icon="account-plus-outline"
+          loading={loading}
+          loadingLabel="Creating account…"
+          onPress={submit}
+        />
+      </Card>
 
-        <Pressable
-          style={[styles.button, loading && styles.disabled]}
-          onPress={handleCreateDoctor}
-          disabled={loading}
-        >
-          {loading ? (
-            <ActivityIndicator color="#FFFFFF" />
-          ) : (
-            <Text style={styles.buttonText}>
-              Create Doctor Account
-            </Text>
-          )}
-        </Pressable>
-
-        <Pressable
-          style={styles.backButton}
-          onPress={() => router.back()}
-        >
-          <Text style={styles.backText}>Back to Dashboard</Text>
-        </Pressable>
-      </View>
-    </ScrollView>
+      <Button
+        label="Back to dashboard"
+        variant="ghost"
+        onPress={() => router.replace('/admin/dashboard')}
+      />
+      <AppText variant="caption" tone="muted">
+        Use synthetic accounts for the demo. Do not enter real patient information.
+      </AppText>
+    </Page>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#FAF8F4',
-    padding: 22,
-  },
-  heading: {
-    fontSize: 25,
-    fontWeight: '700',
-    color: '#1F2A2E',
-    marginTop: 30,
-  },
-  subtitle: {
-    fontSize: 14,
-    color: '#55636A',
-    marginTop: 8,
-    marginBottom: 25,
-  },
-  form: {
-    backgroundColor: '#FFFFFF',
-    padding: 20,
-    borderRadius: 16,
-  },
-  label: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#1F2A2E',
-    marginBottom: 8,
-    marginTop: 12,
-  },
-  input: {
-    height: 50,
-    borderWidth: 1,
-    borderColor: '#E2DED6',
-    borderRadius: 10,
-    paddingHorizontal: 13,
-    fontSize: 15,
-    backgroundColor: '#FFFFFF',
-  },
-  button: {
-    height: 52,
-    backgroundColor: '#0F5E57',
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 25,
-  },
-  disabled: {
-    opacity: 0.6,
-  },
-  buttonText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  backButton: {
-    alignItems: 'center',
-    padding: 16,
-  },
-  backText: {
-    color: '#1F5C8A',
-    fontWeight: '600',
-  },
-});

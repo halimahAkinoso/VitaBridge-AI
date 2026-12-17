@@ -1,17 +1,27 @@
-
 import React, { useCallback, useState } from 'react';
-import {
-  View, Text, ScrollView, Pressable, TextInput,
-  ActivityIndicator, StyleSheet, Alert,
-} from 'react-native';
+import { View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { Screen } from '../../components/Screen';
-import { COLORS } from '../../src/theme';
+
+import { getChildClinicianQueue, reviewChildScreening } from '../../src/api';
+import { errorMessage } from '../../src/lib/errors';
+import { formatDate } from '../../src/lib/format';
 import {
-  getChildClinicianQueue,
-  reviewChildScreening,
-} from '../../src/api';
+  ActionCard,
+  AppText,
+  Banner,
+  Button,
+  Card,
+  ChoiceGroup,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  Page,
+  ScreenHeader,
+  StatusBadge,
+  TextField,
+  palette,
+  spacing,
+} from '../../src/ui';
 
 type RecordItem = {
   id: number;
@@ -29,22 +39,36 @@ type RecordItem = {
 };
 
 type Decision = 'MONITOR' | 'FOLLOW_UP' | 'REFER';
+type Risk = 'NOT_ASSESSED' | 'FOLLOW_UP_RECOMMENDED' | 'URGENT_REVIEW';
+
+const DEFAULT_NEXT_ACTION = 'Continue routine developmental monitoring.';
+
+const DECISIONS = [
+  { value: 'MONITOR', label: 'Monitor', description: 'Continue routine developmental monitoring.' },
+  { value: 'FOLLOW_UP', label: 'Follow up', description: 'Arrange a follow-up check.' },
+  { value: 'REFER', label: 'Refer', description: 'Record a referral to a specialty.' },
+];
+
+const RISKS = [
+  { value: 'NOT_ASSESSED', label: 'Not assessed' },
+  { value: 'FOLLOW_UP_RECOMMENDED', label: 'Follow-up recommended' },
+  { value: 'URGENT_REVIEW', label: 'Urgent review' },
+];
 
 export default function ChildReviewsScreen() {
   const [records, setRecords] = useState<RecordItem[]>([]);
   const [selected, setSelected] = useState<RecordItem | null>(null);
   const [decision, setDecision] = useState<Decision>('MONITOR');
-  const [risk, setRisk] = useState<
-    'NOT_ASSESSED' | 'FOLLOW_UP_RECOMMENDED' | 'URGENT_REVIEW'
-  >('NOT_ASSESSED');
+  const [risk, setRisk] = useState<Risk>('NOT_ASSESSED');
   const [note, setNote] = useState('');
-  const [nextAction, setNextAction] = useState(
-    'Continue routine developmental monitoring.'
-  );
+  const [nextAction, setNextAction] = useState(DEFAULT_NEXT_ACTION);
   const [specialty, setSpecialty] = useState('');
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [saved, setSaved] = useState('');
 
   const loadQueue = useCallback(async () => {
     try {
@@ -52,24 +76,40 @@ export default function ChildReviewsScreen() {
       setError('');
       const response = await getChildClinicianQueue();
       setRecords(response.data?.queue || []);
-    } catch (e: any) {
-      setError(e?.response?.data?.detail || 'Unable to load review queue.');
+    } catch (e) {
+      setError(errorMessage(e, 'Unable to load review queue.'));
     } finally {
       setLoading(false);
     }
   }, []);
 
-  useFocusEffect(useCallback(() => { loadQueue(); }, [loadQueue]));
+  useFocusEffect(
+    useCallback(() => {
+      loadQueue();
+    }, [loadQueue])
+  );
+
+  const open = (item: RecordItem) => {
+    setSelected(item);
+    setDecision('MONITOR');
+    setRisk('NOT_ASSESSED');
+    setNote('');
+    setSpecialty('');
+    setNextAction(DEFAULT_NEXT_ACTION);
+    setErrors({});
+    setSaveError('');
+    setSaved('');
+  };
 
   const submitReview = async () => {
-    if (!selected || note.trim().length < 3 || nextAction.trim().length < 3) {
-      Alert.alert('Complete review', 'Enter the clinician note and next action.');
-      return;
-    }
-    if (decision === 'REFER' && !specialty.trim()) {
-      Alert.alert('Referral required', 'Enter the referral specialty.');
-      return;
-    }
+    if (!selected) return;
+    const next: Record<string, string> = {};
+    if (note.trim().length < 3) next.note = 'Enter the clinician note (at least 3 characters).';
+    if (nextAction.trim().length < 3) next.nextAction = 'Enter the recommended next action.';
+    if (decision === 'REFER' && !specialty.trim()) next.specialty = 'Enter the referral specialty.';
+    setErrors(next);
+    setSaveError('');
+    if (Object.keys(next).length) return;
 
     try {
       setSaving(true);
@@ -78,177 +118,182 @@ export default function ChildReviewsScreen() {
         clinician_note: note.trim(),
         next_action: nextAction.trim(),
         risk,
-        ...(decision === 'REFER'
-          ? { referral_specialty: specialty.trim() }
-          : {}),
+        ...(decision === 'REFER' ? { referral_specialty: specialty.trim() } : {}),
       });
-      Alert.alert('Saved', 'The clinician review has been recorded.');
+      setSaved(`Review recorded for ${selected.person_name}.`);
       setSelected(null);
-      setNote('');
-      setSpecialty('');
       await loadQueue();
-    } catch (e: any) {
-      Alert.alert(
-        'Unable to save review',
-        e?.response?.data?.detail || 'Please try again.'
-      );
+    } catch (e) {
+      setSaveError(errorMessage(e, 'Unable to save the review. Please try again.'));
     } finally {
       setSaving(false);
     }
   };
 
-  if (loading) {
-    return <Screen><View style={s.center}>
-      <ActivityIndicator color={COLORS.teal} size="large" />
-      <Text style={s.muted}>Loading child review queue...</Text>
-    </View></Screen>;
+  const header = (
+    <ScreenHeader
+      title="Child screening reviews"
+      subtitle="Caregiver observations"
+      fallbackHref="/doctor/dashboard"
+      onBack={selected ? () => setSelected(null) : undefined}
+    />
+  );
+
+  if (selected) {
+    const answers = Object.entries(selected.raw_answers?.answers || {});
+    return (
+      <Page header={header}>
+        <Card>
+          <AppText variant="heading" accessibilityRole="header">
+            {selected.person_name}
+          </AppText>
+          <AppText tone="muted">
+            {`Age ${selected.age_months} months`}
+            {selected.created_at ? ` · Submitted ${formatDate(selected.created_at)}` : ''}
+          </AppText>
+          <StatusBadge status={selected.status} />
+        </Card>
+
+        <Card>
+          <AppText variant="heading" accessibilityRole="header">
+            Caregiver responses
+          </AppText>
+          {selected.raw_answers?.instrument_name ? (
+            <AppText variant="caption" tone="muted">
+              {selected.raw_answers.instrument_name}
+            </AppText>
+          ) : null}
+          {answers.length === 0 ? <AppText tone="muted">No responses were recorded.</AppText> : null}
+          {answers.map(([key, value]) => (
+            <View
+              key={key}
+              style={{
+                flexDirection: 'row',
+                flexWrap: 'wrap',
+                justifyContent: 'space-between',
+                gap: spacing.xs,
+                paddingBottom: spacing.xs,
+                borderBottomWidth: 1,
+                borderBottomColor: palette.border,
+              }}
+            >
+              <AppText tone="muted" style={{ flex: 1, minWidth: 160 }}>
+                {key.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase())}
+              </AppText>
+              <AppText variant="bodyStrong">{value}</AppText>
+            </View>
+          ))}
+          {selected.raw_answers?.notes ? (
+            <View style={{ gap: spacing.xxs }}>
+              <AppText variant="label" tone="muted">
+                Additional observations
+              </AppText>
+              <AppText>{selected.raw_answers.notes}</AppText>
+            </View>
+          ) : null}
+        </Card>
+
+        <Card>
+          <AppText variant="heading" accessibilityRole="header">
+            Clinician decision
+          </AppText>
+          <ChoiceGroup
+            label="Decision"
+            choices={DECISIONS}
+            value={decision}
+            onChange={(value) => setDecision(value as Decision)}
+          />
+          <ChoiceGroup
+            label="Review category"
+            choices={RISKS}
+            value={risk}
+            onChange={(value) => setRisk(value as Risk)}
+          />
+          {decision === 'REFER' ? (
+            <TextField
+              label="Referral specialty"
+              required
+              hint="For example, Paediatrics."
+              value={specialty}
+              onChangeText={setSpecialty}
+              error={errors.specialty}
+            />
+          ) : null}
+          <TextField
+            label="Clinician note"
+            required
+            multiline
+            value={note}
+            onChangeText={setNote}
+            error={errors.note}
+          />
+          <TextField
+            label="Recommended next action"
+            required
+            multiline
+            value={nextAction}
+            onChangeText={setNextAction}
+            error={errors.nextAction}
+          />
+          {saveError ? <Banner tone="danger">{saveError}</Banner> : null}
+          <Button
+            label="Save clinician review"
+            icon="content-save-check-outline"
+            loading={saving}
+            loadingLabel="Saving review…"
+            onPress={submitReview}
+          />
+          <Button label="Back to queue" variant="ghost" onPress={() => setSelected(null)} />
+        </Card>
+      </Page>
+    );
   }
 
   return (
-    <Screen title="Child observations" fallbackHref="/doctor/dashboard">
-      <ScrollView contentContainerStyle={s.container}>
-        <Text style={s.title}>Child Screening Reviews</Text>
-        <Text style={s.muted}>
-          Review caregiver observations and record a professional follow-up.
-        </Text>
+    <Page header={header}>
+      <AppText tone="muted">
+        Review caregiver observations and record a professional follow-up.
+      </AppText>
+      {saved ? <Banner tone="success">{saved}</Banner> : null}
 
-        {error ? <Text style={s.error}>{error}</Text> : null}
+      {loading && records.length === 0 ? (
+        <LoadingState label="Loading child review queue…" />
+      ) : error ? (
+        <ErrorState message={error} onRetry={loadQueue} />
+      ) : records.length === 0 ? (
+        <EmptyState
+          icon="clipboard-check-outline"
+          title="No child screenings to review"
+          message="Submitted caregiver observations will appear here."
+        />
+      ) : (
+        <>
+          <AppText variant="heading" accessibilityRole="header">
+            {`Review queue (${records.length})`}
+          </AppText>
+          {records.map((item) => (
+            <ActionCard
+              key={item.id}
+              icon="human-child"
+              title={item.person_name}
+              description={`${item.age_months} months${item.created_at ? ` · ${formatDate(item.created_at)}` : ''}`}
+              meta={<StatusBadge status={item.status} />}
+              accessibilityHint="Opens the screening for review"
+              onPress={() => open(item)}
+            />
+          ))}
+        </>
+      )}
 
-        {selected ? (
-          <>
-            <Pressable onPress={() => setSelected(null)} style={s.back}>
-              <MaterialCommunityIcons name="arrow-left" size={20} color={COLORS.teal} />
-              <Text style={s.link}>Back to queue</Text>
-            </Pressable>
-
-            <View style={s.card}>
-              <Text style={s.heading}>{selected.person_name}</Text>
-              <Text style={s.muted}>Age: {selected.age_months} months</Text>
-              <Text style={s.section}>Caregiver responses</Text>
-              {Object.entries(selected.raw_answers?.answers || {}).map(([key, value]) => (
-                <View key={key} style={s.answerRow}>
-                  <Text style={s.answerKey}>{key.replaceAll('_', ' ')}</Text>
-                  <Text style={s.answerValue}>{value}</Text>
-                </View>
-              ))}
-              {selected.raw_answers?.notes ? (
-                <>
-                  <Text style={s.section}>Additional observations</Text>
-                  <Text style={s.body}>{selected.raw_answers.notes}</Text>
-                </>
-              ) : null}
-            </View>
-
-            <View style={s.card}>
-              <Text style={s.section}>Clinician decision</Text>
-              {(['MONITOR', 'FOLLOW_UP', 'REFER'] as Decision[]).map((item) => (
-                <Pressable key={item} onPress={() => setDecision(item)}
-                  style={[s.choice, decision === item && s.choiceActive]}>
-                  <MaterialCommunityIcons
-                    name={decision === item ? 'radiobox-marked' : 'radiobox-blank'}
-                    size={21} color={COLORS.teal}
-                  />
-                  <Text style={s.body}>{item.replace('_', ' ')}</Text>
-                </Pressable>
-              ))}
-
-              <Text style={s.label}>Review category</Text>
-              {([
-                ['NOT_ASSESSED', 'Not assessed'],
-                ['FOLLOW_UP_RECOMMENDED', 'Follow-up recommended'],
-                ['URGENT_REVIEW', 'Urgent review'],
-              ] as const).map(([value, label]) => (
-                <Pressable key={value} onPress={() => setRisk(value)}
-                  style={[s.choice, risk === value && s.choiceActive]}>
-                  <MaterialCommunityIcons
-                    name={risk === value ? 'radiobox-marked' : 'radiobox-blank'}
-                    size={21} color={COLORS.teal}
-                  />
-                  <Text style={s.body}>{label}</Text>
-                </Pressable>
-              ))}
-
-              {decision === 'REFER' ? <>
-                <Text style={s.label}>Referral specialty</Text>
-                <TextInput value={specialty} onChangeText={setSpecialty}
-                  placeholder="e.g. Paediatrics" style={s.input} />
-              </> : null}
-
-              <Text style={s.label}>Clinician note</Text>
-              <TextInput value={note} onChangeText={setNote}
-                multiline placeholder="Enter review observations..."
-                style={[s.input, s.multiline]} />
-
-              <Text style={s.label}>Recommended next action</Text>
-              <TextInput value={nextAction} onChangeText={setNextAction}
-                multiline style={[s.input, s.multiline]} />
-
-              <Pressable disabled={saving} onPress={submitReview} style={s.primary}>
-                {saving ? <ActivityIndicator color="#fff" /> :
-                  <Text style={s.primaryText}>Save clinician review</Text>}
-              </Pressable>
-            </View>
-          </>
-        ) : (
-          <>
-            <Text style={s.section}>Review queue ({records.length})</Text>
-            {records.length === 0 ? (
-              <View style={s.card}>
-                <Text style={s.body}>No child screening records found.</Text>
-              </View>
-            ) : records.map((item) => (
-              <Pressable key={item.id} style={s.card}
-                onPress={() => {
-                  setSelected(item);
-                  setDecision('MONITOR');
-                  setRisk('NOT_ASSESSED');
-                  setNote('');
-                  setSpecialty('');
-                  setNextAction('Continue routine developmental monitoring.');
-                }}>
-                <View style={s.row}>
-                  <Text style={s.heading}>{item.person_name}</Text>
-                  <MaterialCommunityIcons name="chevron-right"
-                    size={23} color={COLORS.teal} />
-                </View>
-                <Text style={s.muted}>
-                  {item.age_months} months · {item.status}
-                </Text>
-                <Text style={s.link}>Open screening for review</Text>
-              </Pressable>
-            ))}
-            <Pressable style={s.secondary} onPress={loadQueue}>
-              <Text style={s.link}>Refresh queue</Text>
-            </Pressable>
-          </>
-        )}
-      </ScrollView>
-    </Screen>
+      {!error ? (
+        <Button
+          label="Refresh queue"
+          icon="refresh"
+          variant="ghost"
+          loading={loading && records.length > 0}
+          onPress={loadQueue}
+        />
+      ) : null}
+    </Page>
   );
 }
-
-const s = StyleSheet.create({
-  container: { padding: 18, paddingBottom: 40 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  title: { fontSize: 25, fontWeight: '800', color: COLORS.text, marginBottom: 6 },
-  heading: { fontSize: 18, fontWeight: '800', color: COLORS.text },
-  section: { fontSize: 16, fontWeight: '800', color: COLORS.text, marginTop: 18, marginBottom: 10 },
-  muted: { color: COLORS.muted, marginTop: 5, lineHeight: 20 },
-  body: { color: COLORS.text, lineHeight: 22 },
-  card: { backgroundColor: COLORS.surface, borderRadius: 15, padding: 16, marginTop: 14, borderWidth: 1, borderColor: COLORS.border },
-  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  answerRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: COLORS.border },
-  answerKey: { color: COLORS.muted, flex: 1, textTransform: 'capitalize' },
-  answerValue: { color: COLORS.text, fontWeight: '700' },
-  label: { color: COLORS.text, fontWeight: '700', marginTop: 15, marginBottom: 7 },
-  input: { borderWidth: 1, borderColor: COLORS.border, borderRadius: 10, padding: 12, color: COLORS.text, backgroundColor: '#fff' },
-  multiline: { minHeight: 82, textAlignVertical: 'top' },
-  choice: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 11, borderRadius: 9, marginBottom: 6 },
-  choiceActive: { backgroundColor: '#E3F2EE' },
-  primary: { backgroundColor: COLORS.teal, padding: 15, borderRadius: 11, alignItems: 'center', marginTop: 20 },
-  primaryText: { color: '#fff', fontWeight: '800' },
-  secondary: { padding: 14, alignItems: 'center' },
-  back: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 15 },
-  link: { color: COLORS.teal, fontWeight: '700', marginTop: 8 },
-  error: { color: COLORS.danger, marginTop: 12 },
-});

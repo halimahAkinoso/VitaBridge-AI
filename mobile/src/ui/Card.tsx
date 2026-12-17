@@ -91,6 +91,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: palette.border,
     padding: spacing.lg,
+    // Children are spaced evenly; a card holding one wrapper View is unaffected.
+    gap: spacing.md,
     ...shadow.card,
   },
   tinted: {
