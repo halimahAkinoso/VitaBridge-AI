@@ -15,11 +15,53 @@ VitaBridge AI is a preventive health app by team VitaGuardians. It supports:
 > deliberately not included. Every clinical decision rests with a qualified
 > healthcare professional.
 
-| Welcome | Hearing & vision | Nura | Review queue |
+| Welcome | Adult home | Parent home | Nura AI |
 |---|---|---|---|
-| ![](docs/screenshots/01-welcome.png) | ![](docs/screenshots/06-hearing-vision.png) | ![](docs/screenshots/09-nura-answer.png) | ![](docs/screenshots/14-review-queue.png) |
+| ![Welcome screen](docs/screenshots/01-welcome.png) | ![Adult dashboard](docs/screenshots/05-adult-dashboard.png) | ![Parent dashboard](docs/screenshots/11-parent-dashboard.png) | ![Nura answering a question](docs/screenshots/09-nura-answer.png) |
 
-All 16 screenshots are in [docs/screenshots](docs/screenshots). They were captured from the production web build with synthetic accounts.
+More screens are in [Screenshots](#screenshots) below.
+
+## Screenshots
+
+Captured at phone width from the web build of the current code, using synthetic test accounts only. All 23 images are in [docs/screenshots](docs/screenshots).
+
+**Getting started**
+
+| Welcome | Onboarding | Sign in | Create account |
+|---|---|---|---|
+| ![Welcome screen](docs/screenshots/01-welcome.png) | ![Onboarding](docs/screenshots/02-onboarding.png) | ![Sign in](docs/screenshots/03-sign-in.png) | ![Create account](docs/screenshots/04-register.png) |
+
+**Adults**
+
+| Home | Hearing & vision | History | Settings |
+|---|---|---|---|
+| ![Adult dashboard](docs/screenshots/05-adult-dashboard.png) | ![Hearing and vision check](docs/screenshots/06-hearing-vision.png) | ![Adult history](docs/screenshots/07-adult-history.png) | ![Settings](docs/screenshots/10-settings.png) |
+
+| Nura AI | Nura answer | My clinics | |
+|---|---|---|---|
+| ![Nura chat](docs/screenshots/08-nura-chat.png) | ![Nura answering a question](docs/screenshots/09-nura-answer.png) | ![Adult clinics](docs/screenshots/19-adult-clinics.png) | |
+
+**Parents and caregivers**
+
+| Home | Two children | Child history | My clinics |
+|---|---|---|---|
+| ![Parent dashboard](docs/screenshots/11-parent-dashboard.png) | ![Parent dashboard with two children](docs/screenshots/17-parent-two-children.png) | ![Child screening history](docs/screenshots/12-child-history.png) | ![Parent clinics](docs/screenshots/18-parent-clinics.png) |
+
+**Healthcare professionals**
+
+| Home | Review queue | Review an observation | Clinic patients |
+|---|---|---|---|
+| ![Doctor dashboard](docs/screenshots/13-doctor-dashboard.png) | ![Review queue](docs/screenshots/14-review-queue.png) | ![Reviewing a child observation](docs/screenshots/15-review-screening.png) | ![Clinic patients](docs/screenshots/20-doctor-clinic-patients.png) |
+
+| Register a patient | Referrals between clinics | | |
+|---|---|---|---|
+| ![Register a patient](docs/screenshots/21-register-patient.png) | ![Referrals between clinics](docs/screenshots/22-clinic-referrals.png) | | |
+
+**Administrators**
+
+| Home | Clinics and members | | |
+|---|---|---|---|
+| ![Admin dashboard](docs/screenshots/16-admin-dashboard.png) | ![Manage clinics](docs/screenshots/23-admin-clinics.png) | | |
 
 ## Repository
 
