@@ -61,6 +61,7 @@ export const STATUS: Record<string, StatusDef> = {
   IN_PROGRESS: { label: 'In progress', tone: 'info', icon: 'progress-clock' },
   CANCELLED: { label: 'Cancelled', tone: 'neutral', icon: 'close-circle-outline' },
   NOT_ASSESSED: { label: 'Not assessed', tone: 'neutral', icon: 'minus-circle-outline' },
+  NOT_STARTED: { label: 'Not started', tone: 'neutral', icon: 'circle-outline' },
   // Clinic connections, codes and referrals between clinics
   ACTIVE: { label: 'Active', tone: 'success', icon: 'link-variant' },
   ENDED: { label: 'Ended', tone: 'neutral', icon: 'link-variant-off' },

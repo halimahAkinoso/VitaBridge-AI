@@ -1,25 +1,33 @@
-
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  Pressable,
-  TextInput,
-  ScrollView,
-  ActivityIndicator,
-} from 'react-native';
+import { View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
-import { Screen } from '../../components/Screen';
-import { COLORS } from '../../src/theme';
 import { getProfile, childScreen } from '../../src/api';
 import { useChildren } from '../../src/features/children';
 import { useAuth } from '../../src/auth/AuthContext';
 import { draftKey, useDraft } from '../../src/lib/drafts';
+import { errorMessage } from '../../src/lib/errors';
 import { formatDateTime } from '../../src/lib/format';
-import { Banner, Button as UIButton } from '../../src/ui';
+import { ageInMonths, formatAge, parseDateInput } from '../../src/lib/validation';
+import {
+  AppText,
+  Banner,
+  Button,
+  Card,
+  ChoiceGroup,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  Page,
+  ProgressSteps,
+  ScreenHeader,
+  TextField,
+  palette,
+  radius,
+  spacing,
+  TOUCH_TARGET,
+} from '../../src/ui';
 
 type ChildDraft = {
   answers: Record<string, Answer>;
@@ -122,35 +130,13 @@ const DOMAINS = [
   'Fine Motor',
 ];
 
-function getAgeInMonths(value?: string): number | null {
-  if (!value) return null;
-
-  const dob = new Date(`${value}T00:00:00`);
-
-  if (Number.isNaN(dob.getTime())) return null;
-
-  const today = new Date();
-
-  let months =
-    (today.getFullYear() - dob.getFullYear()) * 12 +
-    today.getMonth() -
-    dob.getMonth();
-
-  if (today.getDate() < dob.getDate()) months--;
-
-  return months;
+/** Completed months from a saved ISO birth date, or null if it is not a real date. */
+function childAge(value?: string): number | null {
+  const iso = value ? parseDateInput(value) : null;
+  return iso ? ageInMonths(iso) : null;
 }
 
-function formatAge(months: number): string {
-  if (months < 12) return `${months} months`;
-
-  const years = Math.floor(months / 12);
-  const remaining = months % 12;
-
-  return remaining
-    ? `${years} years, ${remaining} months`
-    : `${years} years`;
-}
+const ANSWER_CHOICES = OPTIONS.map((option) => ({ value: option, label: option }));
 
 export default function ChildScreening() {
   const [child, setChild] = useState<ChildProfile | null>(null);
@@ -226,17 +212,12 @@ export default function ChildScreening() {
 
       if (profile?.profile_type === 'child') {
         setChild(profile);
-        setAgeMonths(getAgeInMonths(profile.date_of_birth));
+        setAgeMonths(childAge(profile.date_of_birth));
       } else {
         setError('No completed child profile was found.');
       }
-    } catch (err: any) {
-      console.error(
-        'Child screening profile error:',
-        err?.response?.data || err
-      );
-
-      setError('Unable to retrieve child information.');
+    } catch (err) {
+      setError(errorMessage(err, 'Unable to retrieve child information.'));
     } finally {
       setLoading(false);
     }
@@ -301,7 +282,7 @@ export default function ChildScreening() {
     setSubmitMessage('');
 
     try {
-      const response = await childScreen({
+      await childScreen({
         child_id: childId,
         age_months: ageMonths,
         milestones: {},
@@ -319,760 +300,326 @@ export default function ChildScreening() {
       setSubmitMessage(
         'Your responses have been saved successfully. You can return to your dashboard.'
       );
-    } catch (err: any) {
-      console.error(
-        'Child screening submission error:',
-        err?.response?.data || err
-      );
-
-      const detail = err?.response?.data?.detail;
+    } catch (err) {
       submissionInProgressRef.current = false;
-      const message = Array.isArray(detail)
-        ? detail.map((item: any) => item.msg || JSON.stringify(item)).join(' ')
-        : typeof detail === 'string'
-          ? detail
-          : err?.message || 'Please check your connection and try again.';
-
       setSubmitError(true);
-      setSubmitMessage(`Unable to save responses: ${message}`);
+      setSubmitMessage(
+        `Unable to save responses: ${errorMessage(err, 'Please check your connection and try again.')}`
+      );
     } finally {
       setSubmitting(false);
     }
   };
 
+  const header = (
+    <ScreenHeader
+      title="Child development"
+      subtitle="VitaBridge developmental surveillance"
+      fallbackHref="/child/dashboard"
+      onBack={reviewMode && !submitted ? () => setReviewMode(false) : undefined}
+    />
+  );
+
   if (loading) {
     return (
-      <Screen>
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color={COLORS.teal} />
-          <Text style={styles.muted}>Loading child information...</Text>
-        </View>
-      </Screen>
+      <Page header={header}>
+        <LoadingState label="Loading child information…" />
+      </Page>
     );
   }
 
   if (error || !child || ageMonths === null) {
     return (
-      <Screen>
-        <View style={styles.center}>
-          <MaterialCommunityIcons
-            name="alert-circle-outline"
-            size={42}
-            color={COLORS.danger}
-          />
-          <Text style={styles.title}>Profile unavailable</Text>
-          <Text style={styles.muted}>
-            {error || 'Unable to calculate the child age.'}
-          </Text>
-
-          <Pressable style={styles.primaryButton} onPress={loadProfile}>
-            <Text style={styles.primaryButtonText}>Try again</Text>
-          </Pressable>
-        </View>
-      </Screen>
+      <Page header={header}>
+        <ErrorState
+          title="Profile unavailable"
+          message={error || 'Unable to calculate the child age.'}
+          onRetry={loadProfile}
+        />
+      </Page>
     );
   }
 
   if (!eligible) {
     return (
-      <Screen>
-        <View style={styles.center}>
-          <MaterialCommunityIcons
-            name="information-outline"
-            size={42}
-            color={COLORS.danger}
-          />
-          <Text style={styles.title}>Outside the child pathway</Text>
-          <Text style={styles.muted}>
-            VitaBridge child developmental surveillance is restricted
-            to children aged 1–72 completed months.
-          </Text>
-
-          <Pressable
-            style={styles.primaryButton}
-            onPress={() => router.replace('/child/dashboard')}
-          >
-            <Text style={styles.primaryButtonText}>Return to Dashboard</Text>
-          </Pressable>
-        </View>
-      </Screen>
+      <Page header={header}>
+        <EmptyState
+          icon="information-outline"
+          title="Outside the child pathway"
+          message="VitaBridge child developmental surveillance is restricted to children aged 1–72 completed months."
+          action={<Button label="Return to dashboard" onPress={() => router.replace('/child/dashboard')} />}
+        />
+      </Page>
     );
   }
 
+  const unansweredInDomain = (domain: string) =>
+    QUESTIONS.filter((q) => q.domain === domain && !answers[q.id]).length;
+
+  const feedback = submitMessage ? (
+    <Banner tone={submitError ? 'danger' : 'success'} title={submitError ? undefined : 'Responses saved'}>
+      {submitMessage}
+    </Banner>
+  ) : null;
+
   return (
-    <Screen>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.content}
-      >
-        <View style={styles.header}>
-          <Pressable onPress={() => router.back()} style={styles.backButton}>
-            <MaterialCommunityIcons
-              name="arrow-left"
-              size={24}
-              color={COLORS.text}
-            />
-          </Pressable>
-
+    <Page header={header}>
+      <Card>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+          <MaterialCommunityIcons name="baby-face-outline" size={34} color={palette.primary} />
           <View style={{ flex: 1 }}>
-            <Text style={styles.headerTitle}>
-              Child Development
-            </Text>
-            <Text style={styles.headerSubtitle}>
-              VITABRIDGE DEVELOPMENTAL SURVEILLANCE
-            </Text>
+            <AppText variant="heading">{child.name}</AppText>
+            <AppText tone="muted">{`${formatAge(ageMonths)} old`}</AppText>
           </View>
         </View>
+      </Card>
 
-        <View style={styles.childCard}>
-          <MaterialCommunityIcons
-            name="baby-face-outline"
-            size={34}
-            color={COLORS.teal}
-          />
+      <View style={{ gap: spacing.xs }}>
+        <AppText variant="title" accessibilityRole="header">
+          {submitted ? 'Responses submitted' : reviewMode ? 'Review your responses' : 'Developmental observations'}
+        </AppText>
+        {!submitted ? (
+          <AppText tone="muted">
+            Share your observations about your child's everyday development. Choose the response
+            that best reflects what you have observed.
+          </AppText>
+        ) : null}
+      </View>
 
-          <View style={{ flex: 1 }}>
-            <Text style={styles.childName}>{child.name}</Text>
-            <Text style={styles.muted}>
-              {formatAge(ageMonths)} old
-            </Text>
-          </View>
+      {canResume ? (
+        <Banner
+          tone="info"
+          title="Continue where you left off?"
+          action={
+            <View style={{ flexDirection: 'row', gap: spacing.xs, flexWrap: 'wrap' }}>
+              <Button label="Continue" fullWidth={false} onPress={resumeDraft} />
+              <Button
+                label="Start again"
+                variant="ghost"
+                fullWidth={false}
+                onPress={() => {
+                  draft.discard();
+                  setResumeHandled(true);
+                }}
+              />
+            </View>
+          }
+        >
+          {`You have unsaved answers from ${formatDateTime(draft.restored!.savedAt)}. They are stored only on this device.`}
+        </Banner>
+      ) : null}
 
-          <MaterialCommunityIcons
-            name="shield-check-outline"
-            size={25}
-            color={COLORS.teal}
-          />
-        </View>
+      {!submitted ? (
+        <ProgressSteps
+          current={answeredCount}
+          total={totalQuestions}
+          label={`${answeredCount} of ${totalQuestions} questions answered`}
+        />
+      ) : null}
 
-        <Text style={styles.title}>
-          {reviewMode ? 'Review Your Responses' : 'Developmental Observations'}
-        </Text>
-
-        <Text style={styles.description}>
-          Share your observations about your child's everyday development.
-          Choose the response that best reflects what you have observed.
-        </Text>
-
-        {canResume ? (
-          <View style={{ marginBottom: 16 }}>
-            <Banner
-              tone="info"
-              title="Continue where you left off?"
-              action={
-                <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-                  <UIButton label="Continue" fullWidth={false} onPress={resumeDraft} />
-                  <UIButton
-                    label="Start again"
-                    variant="ghost"
-                    fullWidth={false}
-                    onPress={() => {
-                      draft.discard();
-                      setResumeHandled(true);
-                    }}
+      {!reviewMode ? (
+        <>
+          <View
+            style={{ flexDirection: 'row', gap: spacing.xs }}
+            accessibilityRole="tablist"
+            accessibilityLabel="Question sections"
+          >
+            {DOMAINS.map((domain, index) => {
+              const active = currentDomain === index;
+              const done = unansweredInDomain(domain) === 0;
+              return (
+                <View key={domain} style={{ flex: 1 }}>
+                  <Button
+                    label={`${index + 1}`}
+                    icon={done ? 'check' : undefined}
+                    variant={active ? 'primary' : 'secondary'}
+                    accessibilityHint={`${domain}${done ? ', all answered' : ''}`}
+                    onPress={() => setCurrentDomain(index)}
+                    style={{ minHeight: TOUCH_TARGET, paddingHorizontal: spacing.xs }}
                   />
                 </View>
-              }
-            >
-              {`You have unsaved answers from ${formatDateTime(draft.restored!.savedAt)}. They are stored only on this device.`}
-            </Banner>
-          </View>
-        ) : null}
-
-        <View style={styles.progressCard}>
-          <View style={styles.progressHeader}>
-            <Text style={styles.progressLabel}>
-              Questionnaire progress
-            </Text>
-            <Text style={styles.progressValue}>
-              {answeredCount}/{totalQuestions}
-            </Text>
+              );
+            })}
           </View>
 
-          <View style={styles.progressTrack}>
-            <View
-              style={[
-                styles.progressFill,
-                { width: `${(answeredCount / totalQuestions) * 100}%` },
-              ]}
-            />
-          </View>
-        </View>
-
-        {!reviewMode ? (
-          <>
-            <View style={styles.domainNavigation}>
-              {DOMAINS.map((domain, index) => (
-                <Pressable
-                  key={domain}
-                  onPress={() => setCurrentDomain(index)}
-                  style={[
-                    styles.domainTab,
-                    currentDomain === index && styles.activeDomainTab,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.domainTabText,
-                      currentDomain === index && styles.activeDomainText,
-                    ]}
-                  >
-                    {index + 1}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-
-            <View style={styles.card}>
-              <Text style={styles.domainHeading}>
-                {DOMAINS[currentDomain]}
-              </Text>
-
-              {domainQuestions.map((question, index) => (
-                <View key={question.id} style={styles.question}>
-                  <Text style={styles.questionNumber}>
-                    Question {currentDomain * 3 + index + 1}
-                  </Text>
-
-                  <Text style={styles.questionText}>
-                    {question.prompt}
-                  </Text>
-
-                  <View style={styles.options}>
-                    {OPTIONS.map((option) => {
-                      const selected = answers[question.id] === option;
-
-                      return (
-                        <Pressable
-                          key={option}
-                          onPress={() => selectAnswer(question.id, option)}
-                          style={[
-                            styles.option,
-                            selected && styles.selectedOption,
-                          ]}
-                        >
-                          <View
-                            style={[
-                              styles.radio,
-                              selected && styles.selectedRadio,
-                            ]}
-                          />
-
-                          <Text
-                            style={[
-                              styles.optionText,
-                              selected && styles.selectedOptionText,
-                            ]}
-                          >
-                            {option}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-              ))}
-            </View>
-
-            {currentDomain === DOMAINS.length - 1 && (
-              <View style={styles.card}>
-                <Text style={styles.domainHeading}>
-                  Additional observations
-                </Text>
-
-                <Text style={styles.muted}>
-                  Is there anything else you would like the healthcare
-                  professional to know?
-                </Text>
-
-                <TextInput
-                  value={observations}
-                  onChangeText={(value) => {
-                    setObservations(value);
-                    submissionIdRef.current = null;
-                  }}
-                  multiline
-                  maxLength={2000}
-                  placeholder="Enter optional observations..."
-                  placeholderTextColor={COLORS.muted}
-                  style={styles.textInput}
-                  textAlignVertical="top"
+          <Card>
+            <AppText variant="overline" tone="primary">
+              {`SECTION ${currentDomain + 1} OF ${DOMAINS.length}`}
+            </AppText>
+            <AppText variant="heading" accessibilityRole="header">
+              {DOMAINS[currentDomain]}
+            </AppText>
+            {domainQuestions.map((question, index) => (
+              <View
+                key={question.id}
+                style={{
+                  gap: spacing.xs,
+                  paddingTop: spacing.sm,
+                  borderTopWidth: index ? 1 : 0,
+                  borderTopColor: palette.border,
+                }}
+              >
+                <AppText variant="caption" tone="muted">
+                  {`Question ${currentDomain * 3 + index + 1}`}
+                </AppText>
+                <ChoiceGroup
+                  label={question.prompt}
+                  choices={ANSWER_CHOICES}
+                  value={answers[question.id]}
+                  onChange={(value) => selectAnswer(question.id, value as Answer)}
                 />
               </View>
-            )}
+            ))}
+          </Card>
 
-            <View style={styles.navigationButtons}>
-              {currentDomain > 0 && (
-                <Pressable
-                  style={styles.secondaryButton}
+          {currentDomain === DOMAINS.length - 1 ? (
+            <Card>
+              <TextField
+                label="Additional observations"
+                hint="Is there anything else you would like the healthcare professional to know? Optional."
+                value={observations}
+                onChangeText={(value) => {
+                  setObservations(value);
+                  submissionIdRef.current = null;
+                }}
+                multiline
+                maxLength={2000}
+              />
+            </Card>
+          ) : null}
+
+          {feedback}
+
+          <View style={{ flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' }}>
+            {currentDomain > 0 ? (
+              <View style={{ flex: 1, minWidth: 140 }}>
+                <Button
+                  label="Previous"
+                  icon="arrow-left"
+                  variant="secondary"
                   onPress={() => setCurrentDomain((value) => value - 1)}
-                >
-                  <Text style={styles.secondaryButtonText}>Previous</Text>
-                </Pressable>
-              )}
-
+                />
+              </View>
+            ) : null}
+            <View style={{ flex: 1, minWidth: 140 }}>
               {currentDomain < DOMAINS.length - 1 ? (
-                <Pressable
-                  style={styles.primaryButton}
+                <Button
+                  label="Continue"
+                  icon="arrow-right"
+                  iconPosition="right"
                   onPress={() => setCurrentDomain((value) => value + 1)}
-                >
-                  <Text style={styles.primaryButtonText}>
-                    Continue
-                  </Text>
-                  <MaterialCommunityIcons
-                    name="arrow-right"
-                    size={20}
-                    color="#FFFFFF"
-                  />
-                </Pressable>
+                />
               ) : (
-                <Pressable
-                  style={styles.primaryButton}
+                <Button
+                  label="Review responses"
+                  icon="arrow-right"
+                  iconPosition="right"
                   onPress={() => {
                     if (!allAnswered) {
+                      const missing = DOMAINS.map((d, i) => (unansweredInDomain(d) ? i + 1 : 0)).filter(Boolean);
                       setSubmitError(true);
                       setSubmitMessage(
-                        `Please answer all ${totalQuestions} questions before reviewing. You have answered ${answeredCount}.`
+                        `Please answer all ${totalQuestions} questions before reviewing. You have answered ${answeredCount}. Sections with unanswered questions: ${missing.join(', ')}.`
                       );
                       return;
                     }
                     setSubmitMessage('');
+                    setSubmitError(false);
                     setReviewMode(true);
                   }}
-                >
-                  <Text style={styles.primaryButtonText}>
-                    Review Responses
-                  </Text>
-                  <MaterialCommunityIcons
-                    name="arrow-right"
-                    size={20}
-                    color="#FFFFFF"
-                  />
-                </Pressable>
+                />
               )}
             </View>
-          </>
-        ) : (
-          <>
-            {DOMAINS.map((domain) => (
-              <View key={domain} style={styles.card}>
-                <Text style={styles.domainHeading}>{domain}</Text>
+          </View>
+        </>
+      ) : (
+        <>
+          {!submitted
+            ? DOMAINS.map((domain) => (
+                <Card key={domain}>
+                  <AppText variant="heading" accessibilityRole="header">
+                    {domain}
+                  </AppText>
+                  {QUESTIONS.filter((q) => q.domain === domain).map((q) => (
+                    <View
+                      key={q.id}
+                      style={{
+                        gap: 2,
+                        paddingBottom: spacing.xs,
+                        borderBottomWidth: 1,
+                        borderBottomColor: palette.border,
+                      }}
+                    >
+                      <AppText>{q.prompt}</AppText>
+                      <AppText variant="bodyStrong" tone="primary">
+                        {answers[q.id]}
+                      </AppText>
+                    </View>
+                  ))}
+                </Card>
+              ))
+            : null}
 
-                {QUESTIONS.filter((q) => q.domain === domain).map((q) => (
-                  <View key={q.id} style={styles.reviewQuestion}>
-                    <Text style={styles.questionText}>{q.prompt}</Text>
-                    <Text style={styles.reviewAnswer}>
-                      {answers[q.id]}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            ))}
+          {!submitted && observations.trim().length > 0 ? (
+            <Card>
+              <AppText variant="heading">Additional observations</AppText>
+              <AppText>{observations}</AppText>
+            </Card>
+          ) : null}
 
-            {observations.trim().length > 0 && (
-              <View style={styles.card}>
-                <Text style={styles.domainHeading}>
-                  Additional observations
-                </Text>
-                <Text style={styles.muted}>{observations}</Text>
-              </View>
-            )}
+          <View
+            style={{
+              flexDirection: 'row',
+              gap: spacing.sm,
+              padding: spacing.md,
+              borderRadius: radius.md,
+              backgroundColor: palette.primarySoft,
+            }}
+          >
+            <MaterialCommunityIcons name="information-outline" size={22} color={palette.primary} />
+            <AppText style={{ flex: 1 }}>
+              These are caregiver observations, not a validated developmental assessment. Submission
+              records the responses for professional review and does not produce a diagnosis.
+            </AppText>
+          </View>
 
-            <View style={styles.notice}>
-              <MaterialCommunityIcons
-                name="information-outline"
-                size={23}
-                color={COLORS.teal}
+          {feedback}
+
+          {submitted ? (
+            <>
+              <Button
+                label="View screening history"
+                icon="arrow-right"
+                iconPosition="right"
+                onPress={() => router.replace('/screening/history')}
               />
-              <Text style={styles.noticeText}>
-                These are caregiver observations, not a validated
-                developmental assessment. Submission records the responses
-                for professional review and does not produce a diagnosis.
-              </Text>
-            </View>
-
-            {submitMessage !== '' && (
-              <View
-                style={[
-                  styles.submitFeedback,
-                  submitError
-                    ? styles.submitFeedbackError
-                    : styles.submitFeedbackSuccess,
-                ]}
-                accessibilityRole="alert"
-              >
-                <MaterialCommunityIcons
-                  name={submitError ? 'alert-circle-outline' : 'check-circle-outline'}
-                  size={21}
-                  color={submitError ? COLORS.danger : COLORS.teal}
-                />
-                <Text
-                  style={[
-                    styles.submitFeedbackText,
-                    submitError
-                      ? styles.submitFeedbackErrorText
-                      : styles.submitFeedbackSuccessText,
-                  ]}
-                >
-                  {submitMessage}
-                </Text>
-              </View>
-            )}
-
-            {!submitError && submitMessage !== '' && (
-              <>
-                <Pressable
-                  style={styles.primaryButton}
-                  onPress={() => router.replace('/screening/history')}
-                >
-                  <Text style={styles.primaryButtonText}>View Screening History</Text>
-                  <MaterialCommunityIcons
-                    name="arrow-right"
-                    size={20}
-                    color="#FFFFFF"
-                  />
-                </Pressable>
-                <Pressable
-                  style={styles.secondaryButton}
-                  onPress={() => router.replace('/child/dashboard')}
-                >
-                  <Text style={styles.secondaryButtonText}>Return to Dashboard</Text>
-                </Pressable>
-              </>
-            )}
-
-            {submitMessage === '' && (
-              <>
-                <Pressable
-                  style={styles.primaryButton}
-                  onPress={submitScreening}
-                  disabled={submitting}
-                >
-                  {submitting ? (
-                    <ActivityIndicator color="#FFFFFF" />
-                  ) : (
-                    <>
-                      <Text style={styles.primaryButtonText}>
-                        Submit Responses
-                      </Text>
-                      <MaterialCommunityIcons
-                        name="check"
-                        size={21}
-                        color="#FFFFFF"
-                      />
-                    </>
-                  )}
-                </Pressable>
-
-                <Pressable
-                  style={styles.secondaryButton}
-                  onPress={() => setReviewMode(false)}
-                  disabled={submitting}
-                >
-                  <Text style={styles.secondaryButtonText}>
-                    Edit Responses
-                  </Text>
-                </Pressable>
-              </>
-            )}
-          </>
-        )}
-      </ScrollView>
-    </Screen>
+              <Button
+                label="Return to dashboard"
+                variant="secondary"
+                onPress={() => router.replace('/child/dashboard')}
+              />
+            </>
+          ) : (
+            <>
+              {/* Stays available after a failed attempt so the parent can retry. */}
+              <Button
+                label={submitError ? 'Try submitting again' : 'Submit responses'}
+                icon="check"
+                iconPosition="right"
+                loading={submitting}
+                loadingLabel="Submitting…"
+                onPress={submitScreening}
+              />
+              <Button
+                label="Edit responses"
+                variant="secondary"
+                disabled={submitting}
+                onPress={() => setReviewMode(false)}
+              />
+            </>
+          )}
+        </>
+      )}
+    </Page>
   );
 }
-
-const styles = StyleSheet.create({
-  content: {
-    paddingBottom: 30,
-  },
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 25,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 22,
-  },
-  backButton: {
-    width: 42,
-    height: 42,
-    justifyContent: 'center',
-    marginRight: 10,
-  },
-  headerTitle: {
-    fontSize: 21,
-    fontWeight: '800',
-    color: COLORS.text,
-  },
-  headerSubtitle: {
-    fontSize: 9,
-    fontWeight: '700',
-    letterSpacing: 0.7,
-    color: COLORS.teal,
-    marginTop: 4,
-  },
-  childCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    padding: 15,
-    backgroundColor: COLORS.surface,
-    borderRadius: 15,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    marginBottom: 22,
-  },
-  childName: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: COLORS.text,
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: COLORS.blue,
-  },
-  description: {
-    fontSize: 13,
-    lineHeight: 21,
-    color: COLORS.muted,
-    marginTop: 8,
-    marginBottom: 18,
-  },
-  muted: {
-    fontSize: 12,
-    lineHeight: 19,
-    color: COLORS.muted,
-    marginTop: 5,
-  },
-  progressCard: {
-    padding: 15,
-    backgroundColor: COLORS.surface,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    marginBottom: 17,
-  },
-  progressHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  progressLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.text,
-  },
-  progressValue: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: COLORS.teal,
-  },
-  progressTrack: {
-    height: 7,
-    backgroundColor: COLORS.border,
-    borderRadius: 5,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: 7,
-    backgroundColor: COLORS.teal,
-    borderRadius: 5,
-  },
-  domainNavigation: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    marginBottom: 15,
-  },
-  domainTab: {
-    width: 43,
-    height: 43,
-    borderRadius: 13,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  activeDomainTab: {
-    backgroundColor: COLORS.teal,
-    borderColor: COLORS.teal,
-  },
-  domainTabText: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: COLORS.text,
-  },
-  activeDomainText: {
-    color: '#FFFFFF',
-  },
-  card: {
-    padding: 18,
-    backgroundColor: COLORS.surface,
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    marginBottom: 16,
-  },
-  domainHeading: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: COLORS.text,
-    marginBottom: 15,
-  },
-  question: {
-    paddingVertical: 15,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-  },
-  questionNumber: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: COLORS.teal,
-    marginBottom: 7,
-  },
-  questionText: {
-    fontSize: 14,
-    lineHeight: 21,
-    fontWeight: '600',
-    color: COLORS.text,
-  },
-  options: {
-    marginTop: 12,
-    gap: 8,
-  },
-  option: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    padding: 11,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  selectedOption: {
-    backgroundColor: '#E3F2EE',
-    borderColor: COLORS.teal,
-  },
-  radio: {
-    width: 17,
-    height: 17,
-    borderRadius: 9,
-    borderWidth: 1.5,
-    borderColor: COLORS.muted,
-  },
-  selectedRadio: {
-    borderWidth: 5,
-    borderColor: COLORS.teal,
-  },
-  optionText: {
-    fontSize: 13,
-    color: COLORS.text,
-  },
-  selectedOptionText: {
-    fontWeight: '800',
-    color: COLORS.teal,
-  },
-  textInput: {
-    minHeight: 110,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 11,
-    padding: 13,
-    marginTop: 12,
-    color: COLORS.text,
-    fontSize: 13,
-  },
-  navigationButtons: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 15,
-  },
-  primaryButton: {
-    minHeight: 52,
-    flex: 1,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 9,
-    backgroundColor: COLORS.teal,
-    borderRadius: 13,
-    padding: 14,
-    marginTop: 10,
-  },
-  primaryButtonText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  secondaryButton: {
-    minHeight: 48,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#E3F2EE',
-    borderRadius: 12,
-    paddingHorizontal: 18,
-    marginTop: 10,
-  },
-  secondaryButtonText: {
-    color: COLORS.teal,
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  reviewQuestion: {
-    paddingVertical: 12,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-  },
-  reviewAnswer: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: COLORS.teal,
-    marginTop: 7,
-  },
-  submitFeedback: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    borderRadius: 12,
-    padding: 14,
-    marginTop: 12,
-  },
-  submitFeedbackError: {
-    backgroundColor: '#FCE8E6',
-  },
-  submitFeedbackSuccess: {
-    backgroundColor: '#E3F2EE',
-  },
-  submitFeedbackText: {
-    flex: 1,
-    fontSize: 13,
-    lineHeight: 20,
-    fontWeight: '600',
-  },
-  submitFeedbackErrorText: {
-    color: COLORS.danger,
-  },
-  submitFeedbackSuccessText: {
-    color: COLORS.teal,
-  },
-  notice: {
-    flexDirection: 'row',
-    gap: 10,
-    backgroundColor: '#E3F2EE',
-    borderRadius: 13,
-    padding: 14,
-    marginVertical: 10,
-  },
-  noticeText: {
-    flex: 1,
-    fontSize: 11,
-    lineHeight: 18,
-    color: COLORS.text,
-  },
-});
