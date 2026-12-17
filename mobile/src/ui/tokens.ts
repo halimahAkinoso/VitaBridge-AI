@@ -38,6 +38,21 @@ export const palette = {
   overlay: 'rgba(17, 28, 31, 0.45)',
 } as const;
 
+/**
+ * Soft backgrounds for home-screen tiles, each with an icon colour that
+ * reaches 3:1 on it (icons are never the only label: every tile has text).
+ */
+export const tints = {
+  mint: { bg: '#E3F2EE', fg: '#0F5E57' },
+  peach: { bg: '#FBEBDF', fg: '#9A4A1C' },
+  sky: { bg: '#E6F0F8', fg: '#1F5C8A' },
+  sand: { bg: '#F6EEDB', fg: '#7A5A12' },
+  rose: { bg: '#F9E6E8', fg: '#9B2C3C' },
+  sage: { bg: '#E8EFE3', fg: '#3D6B2E' },
+} as const;
+
+export type Tint = keyof typeof tints;
+
 export const spacing = {
   xxs: 4,
   xs: 8,

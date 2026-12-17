@@ -7,11 +7,12 @@ import {
   AppText,
   BrandMark,
   Button,
-  Card,
+  FeatureRow,
   Page,
   palette,
   radius,
   spacing,
+  tints,
 } from '../src/ui';
 
 const PATHWAYS = [
@@ -19,38 +20,74 @@ const PATHWAYS = [
     icon: 'baby-face-outline' as const,
     title: 'Child development',
     detail: 'For parents and caregivers of children aged 1 month to 6 years.',
+    tint: tints.peach,
   },
   {
     icon: 'head-heart-outline' as const,
     title: 'Adult brain health',
     detail: 'For adults aged 50 to 75 who want to look after brain health.',
+    tint: tints.sky,
   },
 ];
 
 export default function Welcome() {
   return (
-    <Page>
+    <Page
+      footer={
+        <View style={styles.footer}>
+          <Button
+            label="Get started"
+            icon="arrow-right"
+            iconPosition="right"
+            onPress={() => router.push('/onboarding')}
+            accessibilityHint="Learn how VitaBridge works and create an account"
+            testID="get-started"
+          />
+          <Pressable
+            onPress={() => router.push('/(auth)/login')}
+            accessibilityRole="link"
+            accessibilityLabel="Already have an account? Sign in"
+            style={({ pressed }) => [styles.signIn, pressed && styles.pressed]}
+            testID="sign-in"
+          >
+            <AppText tone="muted">Already have an account?</AppText>
+            <AppText variant="bodyStrong" tone="primary">
+              Sign in
+            </AppText>
+          </Pressable>
+        </View>
+      }
+    >
+      {/* Hero */}
       <View style={styles.hero}>
-        <BrandMark size="lg" />
-        <AppText variant="title" align="center" style={styles.heading}>
+        <View style={styles.halo}>
+          <BrandMark size="lg" />
+        </View>
+        <AppText variant="display" align="center" accessibilityRole="header">
           Early awareness for every stage of life
         </AppText>
-        <AppText tone="muted" align="center">
-          VitaBridge helps families and older adults record health
-          observations, share them with healthcare professionals, and learn
-          what supports a healthy brain.
+        <AppText align="center" tone="muted">
+          VitaBridge helps families and older adults record health observations, share them with
+          healthcare professionals, and learn what supports a healthy brain.
         </AppText>
       </View>
 
-      <View style={styles.pathways}>
+      <FeatureRow
+        items={[
+          { icon: 'shield-lock-outline', title: 'Privacy first', caption: 'Only you and your care team see records', tint: 'mint' },
+          { icon: 'robot-happy-outline', title: 'Nura AI guide', caption: 'Plain-language health education', tint: 'sky' },
+          { icon: 'stethoscope', title: 'Professional review', caption: 'Qualified people make decisions', tint: 'peach' },
+        ]}
+      />
+
+      <View style={{ gap: spacing.sm }}>
+        <AppText variant="heading" accessibilityRole="header">
+          Two screening pathways
+        </AppText>
         {PATHWAYS.map((item) => (
-          <Card key={item.title} style={styles.pathway}>
-            <View style={styles.pathwayIcon}>
-              <MaterialCommunityIcons
-                name={item.icon}
-                size={28}
-                color={palette.primary}
-              />
+          <View key={item.title} style={styles.pathway} accessible accessibilityLabel={`${item.title}. ${item.detail}`}>
+            <View style={[styles.pathwayIcon, { backgroundColor: item.tint.bg }]}>
+              <MaterialCommunityIcons name={item.icon} size={28} color={item.tint.fg} />
             </View>
             <View style={styles.pathwayText}>
               <AppText variant="bodyStrong">{item.title}</AppText>
@@ -58,42 +95,17 @@ export default function Welcome() {
                 {item.detail}
               </AppText>
             </View>
-          </Card>
+          </View>
         ))}
       </View>
 
-      <View style={styles.actions}>
-        <Button
-          label="Get started"
-          icon="arrow-right"
-          iconPosition="right"
-          onPress={() => router.push('/onboarding')}
-          accessibilityHint="Learn how VitaBridge works and create an account"
-          testID="get-started"
-        />
-        <Button
-          label="I already have an account"
-          variant="secondary"
-          onPress={() => router.push('/(auth)/login')}
-          testID="sign-in"
-        />
+      <View style={styles.notice}>
+        <MaterialCommunityIcons name="information-outline" size={22} color={palette.primary} />
+        <AppText variant="caption" style={{ flex: 1 }}>
+          VitaBridge supports screening and awareness. It does not diagnose any condition, and all
+          clinical decisions stay with qualified healthcare professionals.
+        </AppText>
       </View>
-
-      <Card tone="tinted" style={styles.privacy}>
-        <MaterialCommunityIcons
-          name="shield-lock-outline"
-          size={24}
-          color={palette.primary}
-        />
-        <View style={styles.pathwayText}>
-          <AppText variant="bodyStrong">Your privacy and safety</AppText>
-          <AppText variant="caption">
-            Only you and authorised healthcare professionals can see your
-            records. VitaBridge supports screening and awareness. It does
-            not diagnose any condition.
-          </AppText>
-        </View>
-      </Card>
 
       <Pressable
         onPress={() =>
@@ -122,31 +134,53 @@ export default function Welcome() {
 const styles = StyleSheet.create({
   hero: {
     alignItems: 'center',
-    gap: spacing.sm,
+    gap: spacing.md,
     paddingTop: spacing.xl,
+    paddingBottom: spacing.xl,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.xl,
+    backgroundColor: tints.mint.bg,
   },
-  heading: { marginTop: spacing.md },
-  pathways: { gap: spacing.sm },
+  halo: {
+    padding: spacing.lg,
+    borderRadius: radius.xl,
+    backgroundColor: palette.surface,
+  },
   pathway: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
     padding: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: palette.surface,
+    borderWidth: 1,
+    borderColor: palette.border,
   },
   pathwayIcon: {
     width: 52,
     height: 52,
     borderRadius: radius.md,
-    backgroundColor: palette.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
   pathwayText: { flex: 1, gap: 2 },
-  actions: { gap: spacing.sm },
-  privacy: {
+  notice: {
     flexDirection: 'row',
-    gap: spacing.md,
+    gap: spacing.sm,
     alignItems: 'flex-start',
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: palette.surfaceMuted,
+  },
+  footer: { gap: spacing.xs },
+  signIn: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: spacing.xxs,
+    minHeight: 48,
+    borderRadius: radius.md,
   },
   practitioner: {
     flexDirection: 'row',

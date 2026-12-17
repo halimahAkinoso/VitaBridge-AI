@@ -21,3 +21,5 @@ export {
   BrandMark,
   Section,
 } from './Layout';
+export { TileGrid, FeatureRow } from './Tiles';
+export type { TileItem } from './Tiles';

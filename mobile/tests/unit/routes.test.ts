@@ -67,3 +67,14 @@ test('clinic staff accounts use the staff workspace and not patient areas', () =
     });
   }
 });
+
+test('notifications are for adult and parent accounts only', () => {
+  for (const role of ['adult', 'parent'] as const) {
+    assert.deepEqual(guardRoute('notifications', { isLoading: false, role }), { action: 'allow' });
+  }
+  assert.deepEqual(guardRoute('notifications', { isLoading: false, role: 'doctor' }), {
+    action: 'redirect',
+    to: '/doctor/dashboard',
+  });
+  assert.deepEqual(guardRoute('notifications', { isLoading: false }), { action: 'redirect', to: '/welcome' });
+});

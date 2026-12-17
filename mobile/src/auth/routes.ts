@@ -17,6 +17,7 @@ export const SEGMENT_ROLES: Record<string, Role[]> = {
   screening: ['parent', 'adult', 'doctor', 'staff'],
   'ai-assistant': ['adult', 'parent'],
   passport: ['adult', 'parent'],
+  notifications: ['adult', 'parent'],
   clinics: ['adult', 'parent'],
   settings: ['adult', 'parent', 'doctor', 'staff', 'admin', 'technician'],
   // Clinic staff area. Each screen also checks the member's permissions in

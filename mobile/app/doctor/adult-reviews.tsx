@@ -1,23 +1,27 @@
 import React, { useCallback, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import axios from 'axios';
+import { View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { StatusBadge } from '../../src/ui';
 
-import { Screen } from '../../components/Screen';
-import { COLORS } from '../../src/theme';
+import { getAdultClinicianQueue, submitAdultClinicalReview } from '../../src/api';
+import { errorMessage } from '../../src/lib/errors';
+import { formatDate } from '../../src/lib/format';
 import {
-  getAdultClinicianQueue,
-  submitAdultClinicalReview,
-} from '../../src/api';
+  AppText,
+  Banner,
+  Button,
+  Card,
+  ChoiceGroup,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  Page,
+  ScreenHeader,
+  StatusBadge,
+  TextField,
+  palette,
+  radius,
+  spacing,
+} from '../../src/ui';
 
 type AdultCase = {
   pending_review?: boolean;
@@ -37,49 +41,82 @@ type AdultCase = {
   } | null;
 };
 
-const DECISIONS = ['WATCH', 'ACT', 'REFER'] as const;
-const RISK_LEVELS = ['NOT_ASSESSED', 'LOW', 'MODERATE', 'ELEVATED'] as const;
+const DECISIONS = [
+  { value: 'WATCH', label: 'Watch', description: 'Continue monitoring.' },
+  { value: 'ACT', label: 'Act', description: 'A specific preventive action is recommended.' },
+  { value: 'REFER', label: 'Refer', description: 'Record a referral to a specialty.' },
+];
+const RISK_LEVELS = [
+  { value: 'NOT_ASSESSED', label: 'Not assessed' },
+  { value: 'LOW', label: 'Low' },
+  { value: 'MODERATE', label: 'Moderate' },
+  { value: 'ELEVATED', label: 'Elevated' },
+];
+
+type Decision = 'WATCH' | 'ACT' | 'REFER';
+type Risk = 'NOT_ASSESSED' | 'LOW' | 'MODERATE' | 'ELEVATED';
 
 function responseSummary(value: unknown): string {
   if (value === undefined || value === null || value === '') return 'Not recorded';
   return Array.isArray(value) ? value.join(', ') : String(value);
 }
 
+function readable(key: string): string {
+  return key.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+}
+
+function Detail({ label, value }: { label: string; value: string }) {
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: spacing.xs,
+        paddingBottom: spacing.xs,
+        borderBottomWidth: 1,
+        borderBottomColor: palette.border,
+      }}
+    >
+      <AppText tone="muted" style={{ flex: 1, minWidth: 150 }}>
+        {label}
+      </AppText>
+      <AppText variant="bodyStrong" style={{ flexShrink: 1 }}>
+        {value}
+      </AppText>
+    </View>
+  );
+}
+
 export default function AdultClinicalReviewsScreen() {
   const { person: personParam } = useLocalSearchParams<{ person?: string }>();
   const [cases, setCases] = useState<AdultCase[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [expandedId, setExpandedId] = useState<number | null>(null);
-  const [decision, setDecision] = useState<(typeof DECISIONS)[number]>('WATCH');
-  const [risk, setRisk] = useState<(typeof RISK_LEVELS)[number]>('NOT_ASSESSED');
+  const [decision, setDecision] = useState<Decision>('WATCH');
+  const [risk, setRisk] = useState<Risk>('NOT_ASSESSED');
   const [note, setNote] = useState('');
   const [nextAction, setNextAction] = useState('');
   const [specialty, setSpecialty] = useState('');
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState('');
-  const [feedbackIsError, setFeedbackIsError] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [saved, setSaved] = useState('');
 
   const load = useCallback(async () => {
     try {
       setLoading(true);
-      setFeedback('');
+      setLoadError('');
       const { data } = await getAdultClinicianQueue();
       setCases(data.adults || []);
       const requested = Number(personParam);
       if (requested && (data.adults || []).some((c: AdultCase) => c.person_id === requested)) {
         setExpandedId(requested);
       }
-    } catch (requestError: unknown) {
-      console.error('Unable to load adult clinician queue:', requestError);
-      const detail = axios.isAxiosError<{ detail?: unknown }>(requestError)
-        ? requestError.response?.data?.detail
-        : undefined;
-      setFeedback(
-        typeof detail === 'string'
-          ? detail
-          : 'Unable to load adult reviews. Check clinician access and try again.'
+    } catch (requestError) {
+      setLoadError(
+        errorMessage(requestError, 'Unable to load adult reviews. Check clinician access and try again.')
       );
-      setFeedbackIsError(true);
     } finally {
       setLoading(false);
     }
@@ -98,25 +135,25 @@ export default function AdultClinicalReviewsScreen() {
     setNote('');
     setNextAction('');
     setSpecialty('');
-    setFeedback('');
+    setErrors({});
+    setSaveError('');
+    setSaved('');
   };
 
   const submitReview = async (item: AdultCase) => {
     if (saving) return;
-    if (note.trim().length < 3 || nextAction.trim().length < 3) {
-      setFeedback('Enter a review note and a clear next action.');
-      setFeedbackIsError(true);
-      return;
-    }
+    const next: Record<string, string> = {};
+    if (note.trim().length < 3) next.note = 'Enter a review note (at least 3 characters).';
+    if (nextAction.trim().length < 3) next.nextAction = 'Enter a clear next action.';
     if (decision === 'REFER' && specialty.trim().length < 2) {
-      setFeedback('Enter the specialty for this clinician-directed referral.');
-      setFeedbackIsError(true);
-      return;
+      next.specialty = 'Enter the specialty for this clinician-directed referral.';
     }
+    setErrors(next);
+    setSaveError('');
+    if (Object.keys(next).length) return;
 
     try {
       setSaving(true);
-      setFeedback('');
       await submitAdultClinicalReview(item.person_id, {
         decision,
         risk,
@@ -124,244 +161,182 @@ export default function AdultClinicalReviewsScreen() {
         next_action: nextAction.trim(),
         ...(decision === 'REFER' ? { referral_specialty: specialty.trim() } : {}),
       });
-      setFeedback('Clinical review saved. Any referral was created from your decision.');
-      setFeedbackIsError(false);
+      setSaved(`Review saved for ${item.name}.${decision === 'REFER' ? ' A referral was recorded from your decision.' : ''}`);
       setExpandedId(null);
       await load();
-    } catch (requestError: unknown) {
-      console.error('Unable to save adult clinical review:', requestError);
-      const detail = axios.isAxiosError<{ detail?: unknown }>(requestError)
-        ? requestError.response?.data?.detail
-        : undefined;
-      setFeedback(
-        typeof detail === 'string'
-          ? detail
-          : 'Unable to save this review. Please try again.'
-      );
-      setFeedbackIsError(true);
+    } catch (requestError) {
+      setSaveError(errorMessage(requestError, 'Unable to save this review. Please try again.'));
     } finally {
       setSaving(false);
     }
   };
 
+  const pending = cases.filter((c) => c.pending_review !== false).length;
+
   return (
-    <Screen title="Adult assessments" subtitle="Self-reported baseline and hearing & vision" fallbackHref="/doctor/dashboard">
-      <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.title}>Adult Baseline Reviews</Text>
-        <Text style={styles.subtitle}>
-          Review self-reported context and document a clinician-directed next
-          step. VitaBridge does not calculate cognitive scores or risk levels.
-        </Text>
+    <Page
+      header={
+        <ScreenHeader
+          title="Adult assessments"
+          subtitle="Self-reported baseline and hearing & vision"
+          fallbackHref="/doctor/dashboard"
+        />
+      }
+    >
+      <AppText tone="muted">
+        Review self-reported context and document a clinician-directed next step. VitaBridge does
+        not calculate cognitive scores or risk levels.
+      </AppText>
 
-        {feedback ? (
-          <Text
-            style={[styles.feedback, feedbackIsError ? styles.error : styles.success]}
-            accessibilityRole="alert"
-          >
-            {feedback}
-          </Text>
-        ) : null}
+      {saved ? <Banner tone="success">{saved}</Banner> : null}
 
-        {loading ? (
-          <ActivityIndicator size="large" color={COLORS.teal} style={styles.loader} />
-        ) : cases.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <Text style={styles.cardTitle}>No adult assessments to review</Text>
-            <Text style={styles.rowValue}>
-              Submitted adult baseline and hearing/vision responses will appear here.
-            </Text>
-          </View>
-        ) : (
-          cases.map((item) => {
+      {loading && cases.length === 0 ? (
+        <LoadingState label="Loading adult assessments…" />
+      ) : loadError ? (
+        <ErrorState message={loadError} onRetry={load} />
+      ) : cases.length === 0 ? (
+        <EmptyState
+          icon="clipboard-check-outline"
+          title="No adult assessments to review"
+          message="Submitted adult baseline and hearing and vision responses will appear here."
+        />
+      ) : (
+        <>
+          <AppText variant="heading" accessibilityRole="header">
+            {pending ? `${pending} waiting for review` : 'All assessments reviewed'}
+          </AppText>
+          {cases.map((item) => {
             const baseline = item.baseline || {};
             const sensory = item.hearing_vision?.responses || {};
             const expanded = expandedId === item.person_id;
             return (
-              <View key={item.person_id} style={styles.card}>
-                <View style={styles.personHeader}>
-                  <View style={styles.personText}>
-                    <Text style={styles.cardTitle}>{item.name}</Text>
-                    <Text style={styles.rowLabel}>
-                      Preferred language: {item.language === 'ar' ? 'Arabic' : 'English'}
-                    </Text>
+              <Card key={item.person_id}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+                  <View
+                    style={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: radius.pill,
+                      backgroundColor: palette.primarySoft,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <AppText variant="bodyStrong" tone="primary">
+                      {item.name.trim()[0]?.toUpperCase() ?? '?'}
+                    </AppText>
                   </View>
-                  {item.latest_review ? (
-                    <Text style={styles.reviewStatus}>Reviewed</Text>
-                  ) : (
-                    <Text style={styles.pendingStatus}>Needs review</Text>
-                  )}
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <AppText variant="heading">{item.name}</AppText>
+                    <AppText variant="caption" tone="muted">
+                      {`Preferred language: ${item.language === 'ar' ? 'Arabic' : 'English'}`}
+                    </AppText>
+                  </View>
                 </View>
+                <StatusBadge status={item.pending_review === false ? 'REVIEWED' : 'PENDING_REVIEW'} />
 
-                <Text style={styles.section}>Health and wellbeing baseline</Text>
-                <Text style={styles.rowValue}>
-                  Conditions: {responseSummary(baseline.health_conditions)}
-                </Text>
-                <Text style={styles.rowValue}>
-                  Blood pressure history: {responseSummary(baseline.blood_pressure_history)}
-                </Text>
-                <Text style={styles.rowValue}>
-                  Sleep: {responseSummary(baseline.sleep_quality)}
-                  {baseline.sleep_hours ? `, ${baseline.sleep_hours} hours` : ''}
-                </Text>
-                <Text style={styles.rowValue}>
-                  Mood: {responseSummary(baseline.mood)}
-                </Text>
-                <Text style={styles.rowValue}>
-                  Everyday activities: {responseSummary(baseline.everyday_function)}
-                </Text>
+                <AppText variant="label" tone="primary" accessibilityRole="header">
+                  Health and wellbeing baseline
+                </AppText>
+                <Detail label="Conditions" value={responseSummary(baseline.health_conditions)} />
+                <Detail label="Blood pressure history" value={responseSummary(baseline.blood_pressure_history)} />
+                <Detail
+                  label="Sleep"
+                  value={`${responseSummary(baseline.sleep_quality)}${baseline.sleep_hours ? `, ${baseline.sleep_hours} hours` : ''}`}
+                />
+                <Detail label="Mood" value={responseSummary(baseline.mood)} />
+                <Detail label="Memory concerns" value={responseSummary(baseline.memory_concerns)} />
+                <Detail label="Everyday activities" value={responseSummary(baseline.everyday_function)} />
 
-                <Text style={styles.section}>Hearing and vision responses</Text>
+                <AppText variant="label" tone="primary" accessibilityRole="header">
+                  Hearing and vision responses
+                </AppText>
                 {Object.keys(sensory).length ? (
                   Object.entries(sensory).map(([key, value]) => (
-                    <Text key={key} style={styles.rowValue}>
-                      {key.replaceAll('_', ' ')}: {value}
-                    </Text>
+                    <Detail key={key} label={readable(key)} value={String(value)} />
                   ))
                 ) : (
-                  <Text style={styles.rowValue}>Not recorded</Text>
+                  <AppText tone="muted">Not recorded</AppText>
                 )}
 
                 {item.latest_review ? (
-                  <View style={styles.priorReview}>
-                    <Text style={styles.rowValue}>
-                      Latest clinician decision: {item.latest_review.decision}
-                    </Text>
-                    <Text style={styles.rowValue}>
-                      Clinician-assigned level: {item.latest_review.risk}
-                    </Text>
-                    <Text style={styles.rowValue}>
-                      Recommendation: {item.latest_review.next_action}
-                    </Text>
-                  </View>
+                  <Card tone="tinted">
+                    <AppText variant="label" tone="primary">
+                      {`Latest clinician review${item.latest_review.created_at ? ` · ${formatDate(item.latest_review.created_at)}` : ''}`}
+                    </AppText>
+                    <Detail label="Decision" value={readable(item.latest_review.decision.toLowerCase())} />
+                    <Detail label="Clinician-assigned level" value={readable(item.latest_review.risk.toLowerCase())} />
+                    <AppText>{item.latest_review.next_action}</AppText>
+                  </Card>
                 ) : null}
 
-                <StatusBadge status={item.pending_review === false ? 'REVIEWED' : 'PENDING_REVIEW'} />
-
-                <Pressable
-                  style={styles.reviewButton}
+                <Button
+                  label={expanded ? 'Close review form' : 'Record clinician review'}
+                  icon={expanded ? 'close' : 'clipboard-edit-outline'}
+                  variant={expanded ? 'ghost' : 'primary'}
                   onPress={() => openReview(item.person_id)}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.reviewButtonText}>
-                    {expanded ? 'Close review form' : 'Record clinician review'}
-                  </Text>
-                </Pressable>
+                />
 
                 {expanded ? (
-                  <View style={styles.form}>
-                    <Text style={styles.section}>Clinician-entered result status</Text>
-                    <View style={styles.chips}>
-                      {DECISIONS.map((choice) => (
-                        <Pressable
-                          key={choice}
-                          onPress={() => setDecision(choice)}
-                          style={[styles.chip, decision === choice && styles.chipSelected]}
-                        >
-                          <Text style={[styles.chipText, decision === choice && styles.chipTextSelected]}>
-                            {choice.replace('_', ' ')}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
-
-                    <Text style={styles.section}>Clinician-assigned risk level</Text>
-                    <View style={styles.chips}>
-                      {RISK_LEVELS.map((choice) => (
-                        <Pressable
-                          key={choice}
-                          onPress={() => setRisk(choice)}
-                          style={[styles.chip, risk === choice && styles.chipSelected]}
-                        >
-                          <Text style={[styles.chipText, risk === choice && styles.chipTextSelected]}>
-                            {choice.replace('_', ' ')}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
-
+                  <View style={{ gap: spacing.md }}>
+                    <ChoiceGroup
+                      label="Clinician-entered result status"
+                      choices={DECISIONS}
+                      value={decision}
+                      onChange={(value) => setDecision(value as Decision)}
+                    />
+                    <ChoiceGroup
+                      label="Clinician-assigned risk level"
+                      choices={RISK_LEVELS}
+                      value={risk}
+                      onChange={(value) => setRisk(value as Risk)}
+                      horizontal
+                    />
                     {decision === 'REFER' ? (
-                      <TextInput
+                      <TextField
+                        label="Referral specialty"
+                        required
                         value={specialty}
                         onChangeText={setSpecialty}
-                        placeholder="Referral specialty (required)"
-                        placeholderTextColor={COLORS.muted}
-                        style={styles.input}
+                        error={errors.specialty}
                       />
                     ) : null}
-                    <TextInput
-                      value={note}
-                      onChangeText={setNote}
-                      placeholder="Clinician review note"
-                      placeholderTextColor={COLORS.muted}
+                    <TextField
+                      label="Clinician review note"
+                      required
                       multiline
                       maxLength={2000}
-                      style={[styles.input, styles.multiline]}
+                      value={note}
+                      onChangeText={setNote}
+                      error={errors.note}
                     />
-                    <TextInput
-                      value={nextAction}
-                      onChangeText={setNextAction}
-                      placeholder="Recommended next action"
-                      placeholderTextColor={COLORS.muted}
+                    <TextField
+                      label="Recommended next action"
+                      required
                       multiline
                       maxLength={255}
-                      style={[styles.input, styles.multiline]}
+                      value={nextAction}
+                      onChangeText={setNextAction}
+                      error={errors.nextAction}
                     />
-                    <Text style={styles.helper}>
+                    <AppText variant="caption" tone="muted">
                       These decisions and risk labels are clinician-entered, not AI-generated.
-                    </Text>
-                    <Pressable
+                    </AppText>
+                    {saveError ? <Banner tone="danger">{saveError}</Banner> : null}
+                    <Button
+                      label="Save review"
+                      icon="content-save-check-outline"
+                      loading={saving}
+                      loadingLabel="Saving review…"
                       onPress={() => submitReview(item)}
-                      disabled={saving}
-                      style={[styles.submitButton, saving && styles.disabled]}
-                    >
-                      {saving ? (
-                        <ActivityIndicator color="#FFFFFF" />
-                      ) : (
-                        <Text style={styles.submitButtonText}>Save review</Text>
-                      )}
-                    </Pressable>
+                    />
                   </View>
                 ) : null}
-              </View>
+              </Card>
             );
-          })
-        )}
-      </ScrollView>
-    </Screen>
+          })}
+        </>
+      )}
+    </Page>
   );
 }
-
-const styles = StyleSheet.create({
-  content: { padding: 18, paddingBottom: 35, maxWidth: 800, width: '100%', alignSelf: 'center' },
-  title: { color: COLORS.text, fontSize: 24, fontWeight: '900' },
-  subtitle: { color: COLORS.muted, fontSize: 13, lineHeight: 20, marginTop: 7, marginBottom: 15 },
-  loader: { marginTop: 35 },
-  feedback: { borderRadius: 10, padding: 12, marginBottom: 12, fontSize: 12, lineHeight: 18 },
-  error: { color: COLORS.danger, backgroundColor: '#FCE8E6' },
-  success: { color: COLORS.success, backgroundColor: '#E3F2EE' },
-  emptyCard: { backgroundColor: COLORS.surface, borderRadius: 14, padding: 17, borderWidth: 1, borderColor: COLORS.border },
-  card: { backgroundColor: COLORS.surface, borderRadius: 15, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: COLORS.border },
-  personHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  personText: { flex: 1 },
-  cardTitle: { color: COLORS.text, fontSize: 16, fontWeight: '900' },
-  rowLabel: { color: COLORS.muted, fontSize: 10, marginTop: 5 },
-  reviewStatus: { color: COLORS.success, fontSize: 10, fontWeight: '800' },
-  pendingStatus: { color: COLORS.accent, fontSize: 10, fontWeight: '800' },
-  section: { color: COLORS.teal, fontSize: 11, fontWeight: '900', marginTop: 13, marginBottom: 5 },
-  rowValue: { color: COLORS.text, fontSize: 12, lineHeight: 18, marginTop: 3 },
-  priorReview: { backgroundColor: '#FAF8F4', borderRadius: 10, padding: 11, marginTop: 10 },
-  reviewButton: { backgroundColor: '#E3F2EE', borderRadius: 10, padding: 12, alignItems: 'center', marginTop: 13 },
-  reviewButtonText: { color: COLORS.teal, fontSize: 12, fontWeight: '900' },
-  form: { marginTop: 6 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
-  chip: { borderWidth: 1, borderColor: COLORS.border, borderRadius: 16, paddingHorizontal: 10, paddingVertical: 8 },
-  chipSelected: { backgroundColor: COLORS.teal, borderColor: COLORS.teal },
-  chipText: { color: COLORS.text, fontSize: 10, fontWeight: '700' },
-  chipTextSelected: { color: '#FFFFFF' },
-  input: { minHeight: 44, borderWidth: 1, borderColor: COLORS.border, borderRadius: 10, padding: 11, marginTop: 10, color: COLORS.text, backgroundColor: '#FFFFFF' },
-  multiline: { minHeight: 75, textAlignVertical: 'top' },
-  helper: { color: COLORS.muted, fontSize: 10, lineHeight: 15, marginTop: 9 },
-  submitButton: { minHeight: 46, backgroundColor: COLORS.teal, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginTop: 12 },
-  submitButtonText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
-  disabled: { opacity: 0.6 },
-});
